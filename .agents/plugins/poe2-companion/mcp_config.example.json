@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "poe2_companion": {
+      "command": "<NODE22_BIN>",
+      "args": [
+        "<REPO_ROOT>/dist/mcp-server.js"
+      ]
+    }
+  }
+}

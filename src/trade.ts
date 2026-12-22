@@ -1,0 +1,557 @@
+import {
+  PUBLIC_USER_AGENT,
+  assertNotRateLimited,
+  fetchJsonCached,
+  fetchWithTimeout,
+  recordRateLimit,
+} from "./apis.ts";
+import type {
+  CompanionConfig,
+  TradeListingItem,
+  TradeResolvedStat,
+  TradeSearchParams,
+  TradeSearchResult,
+  TradeStatEntry,
+} from "./types.ts";
+
+const CATEGORY_ALIASES: Readonly<Record<string, string>> = {
+  weapon: "weapon",
+  weapons: "weapon",
+  armour: "armour",
+  armor: "armour",
+  accessory: "accessory",
+  boots: "armour.boots",
+  boot: "armour.boots",
+  helmet: "armour.helmet",
+  helm: "armour.helmet",
+  chest: "armour.chest",
+  body: "armour.chest",
+  "body armour": "armour.chest",
+  "body armor": "armour.chest",
+  bodyarmour: "armour.chest",
+  gloves: "armour.gloves",
+  glove: "armour.gloves",
+  ring: "accessory.ring",
+  rings: "accessory.ring",
+  amulet: "accessory.amulet",
+  belt: "accessory.belt",
+  shield: "armour.shield",
+  focus: "armour.focus",
+  quiver: "armour.quiver",
+  buckler: "armour.buckler",
+  staff: "weapon.staff",
+  warstaff: "weapon.warstaff",
+  quarterstaff: "weapon.warstaff",
+  wand: "weapon.wand",
+  sceptre: "weapon.sceptre",
+  scepter: "weapon.sceptre",
+  bow: "weapon.bow",
+  crossbow: "weapon.crossbow",
+  spear: "weapon.spear",
+  mace: "weapon.onemace",
+  onemace: "weapon.onemace",
+  twomace: "weapon.twomace",
+  sword: "weapon.onesword",
+  onesword: "weapon.onesword",
+  twosword: "weapon.twosword",
+  axe: "weapon.oneaxe",
+  oneaxe: "weapon.oneaxe",
+  twoaxe: "weapon.twoaxe",
+  claw: "weapon.claw",
+  dagger: "weapon.dagger",
+  flail: "weapon.flail",
+  talisman: "weapon.talisman",
+};
+
+const FRAME_TO_RARITY: Readonly<Record<number, string>> = {
+  0: "NORMAL",
+  1: "MAGIC",
+  2: "RARE",
+  3: "UNIQUE",
+  9: "RELIC",
+};
+
+interface Trade2StatsApiResponse {
+  result?: Array<{
+    id?: string;
+    label?: string;
+    entries?: Array<{ id?: string; text?: string; type?: string }>;
+  }>;
+}
+
+interface Trade2SearchApiResponse {
+  id?: string;
+  total?: number;
+  result?: string[];
+  error?: { message?: string };
+}
+
+type RawTradeMod = string | { description?: string; text?: string };
+
+interface Trade2FetchListingRaw {
+  id?: string;
+  listing?: {
+    indexed?: string;
+    fee?: number;
+    price?: { amount?: number; currency?: string; type?: string };
+    account?: { name?: string };
+  };
+  item?: {
+    name?: string;
+    baseType?: string;
+    typeLine?: string;
+    frameType?: number;
+    rarity?: string;
+    ilvl?: number;
+    requirements?: Array<{ name?: string; values?: Array<Array<string | number>> }>;
+    implicitMods?: RawTradeMod[];
+    explicitMods?: RawTradeMod[];
+    enchantMods?: RawTradeMod[];
+    runeMods?: RawTradeMod[];
+    corrupted?: boolean;
+  };
+}
+
+export function normalizeTradeMods(rawMods: RawTradeMod[] | undefined): string[] {
+  if (!Array.isArray(rawMods)) return [];
+  const out: string[] = [];
+  for (const mod of rawMods) {
+    const raw =
+      typeof mod === "string"
+        ? mod
+        : typeof mod?.description === "string"
+          ? mod.description
+          : typeof mod?.text === "string"
+            ? mod.text
+            : "";
+    if (!raw) continue;
+    // Strip PoE 2 bracket markup like "[Resistances|Fire Resistance]" -> "Fire Resistance" or "[Evasion]" -> "Evasion".
+    const cleaned = raw
+      .replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned) out.push(cleaned);
+  }
+  return out;
+}
+
+interface Trade2FetchApiResponse {
+  result?: Trade2FetchListingRaw[];
+}
+
+export function resolveCategory(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed.includes(".")) return trimmed;
+  return CATEGORY_ALIASES[trimmed] ?? null;
+}
+
+export async function fetchTradeStats(
+  config: Pick<CompanionConfig, "cacheDir">,
+  { force = false }: { force?: boolean } = {},
+): Promise<TradeStatEntry[]> {
+  const res = await fetchJsonCached<Trade2StatsApiResponse>(
+    config,
+    "trade2_stats",
+    "https://www.pathofexile.com/api/trade2/data/stats",
+    24 * 60 * 60 * 1000,
+    { force },
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Trade2 stat definitions: ${res.error}`);
+  }
+  const entries: TradeStatEntry[] = [];
+  for (const group of res.data.result ?? []) {
+    for (const entry of group.entries ?? []) {
+      if (entry.id && entry.text) {
+        entries.push({
+          id: entry.id,
+          text: entry.text,
+          type: entry.type || group.id || "explicit",
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+/**
+ * Pure scorer ranking Trade2 stat entries for a human query like "fire resistance" or "movement speed".
+ */
+export function matchTradeStats(
+  entries: TradeStatEntry[],
+  query: string,
+  limit = 10,
+): TradeStatEntry[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return [];
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  const scored: Array<{ entry: TradeStatEntry; score: number }> = [];
+
+  for (const entry of entries) {
+    const textLower = entry.text.toLowerCase();
+    const idLower = entry.id.toLowerCase();
+    if (idLower === normalized) {
+      scored.push({ entry, score: 1000 });
+      continue;
+    }
+    const cleanText = textLower.replace(/^[+#%]+/, "").replace(/\s+/g, " ").trim();
+    const matchesAllTokens = tokens.every(
+      (tok) => textLower.includes(tok) || idLower.includes(tok),
+    );
+    if (!matchesAllTokens) continue;
+
+    let score = 100;
+    if (textLower.includes(normalized)) score += 60;
+    if (cleanText.endsWith(normalized)) score += 50;
+    if (
+      cleanText.startsWith(`to ${normalized}`) ||
+      cleanText.startsWith(`total to ${normalized}`) ||
+      cleanText === normalized
+    ) {
+      score += 80;
+    }
+    if (entry.type === "pseudo") score += 45;
+    else if (entry.type === "explicit") score += 20;
+    // Penalize indirect stats like "Penetrates", "Presence", "Maximum ... Resistance" unless asked.
+    if (/penetrat|presence|enemies|reduced|against|nearby|allies|minions/.test(textLower)) {
+      if (!tokens.some((t) => textLower.includes(t) && /penetrat|presence|enemies|reduced|minion|allies/.test(t))) {
+        score -= 40;
+      }
+    }
+    if (textLower.includes("maximum") && !normalized.includes("maximum")) {
+      score -= 15;
+    }
+    // Shorter canonical text wins ties.
+    score -= Math.min(25, Math.floor(textLower.length / 4));
+    scored.push({ entry, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.entry.text.length - b.entry.text.length);
+  return scored.slice(0, Math.max(1, limit)).map((s) => s.entry);
+}
+
+export async function searchTradeStats(
+  config: Pick<CompanionConfig, "cacheDir">,
+  query: string,
+  limit = 10,
+): Promise<TradeStatEntry[]> {
+  const entries = await fetchTradeStats(config);
+  return matchTradeStats(entries, query, limit);
+}
+
+/**
+ * Pure request builder for POST /api/trade2/search/poe2/<league>.
+ */
+export function buildTradeSearchPayload(
+  params: TradeSearchParams,
+  resolvedCategory: string | null,
+  resolvedStats: TradeResolvedStat[],
+): Record<string, unknown> {
+  const filters: Record<string, unknown> = {};
+
+  const typeFilters: Record<string, unknown> = {};
+  if (resolvedCategory) {
+    typeFilters.category = { option: resolvedCategory };
+  }
+  if (params.rarity) {
+    typeFilters.rarity = { option: params.rarity.trim().toLowerCase() };
+  }
+  if (Object.keys(typeFilters).length > 0) {
+    filters.type_filters = { filters: typeFilters };
+  }
+
+  const reqFilters: Record<string, unknown> = {};
+  if (typeof params.maxLevel === "number" && Number.isFinite(params.maxLevel)) {
+    reqFilters.lvl = { max: params.maxLevel };
+  }
+  if (typeof params.maxStr === "number" && Number.isFinite(params.maxStr)) {
+    reqFilters.str = { max: params.maxStr };
+  }
+  if (typeof params.maxDex === "number" && Number.isFinite(params.maxDex)) {
+    reqFilters.dex = { max: params.maxDex };
+  }
+  if (typeof params.maxInt === "number" && Number.isFinite(params.maxInt)) {
+    reqFilters.int = { max: params.maxInt };
+  }
+  if (Object.keys(reqFilters).length > 0) {
+    filters.req_filters = { filters: reqFilters };
+  }
+
+  if (typeof params.maxPrice === "number" && Number.isFinite(params.maxPrice)) {
+    const currency = (params.priceCurrency || "exalted").trim().toLowerCase();
+    filters.trade_filters = {
+      filters: {
+        price: { max: params.maxPrice, option: currency },
+      },
+    };
+  }
+
+  const statFilters = resolvedStats.map((s) => {
+    const value: Record<string, number> = {};
+    if (typeof s.min === "number" && Number.isFinite(s.min)) value.min = s.min;
+    if (typeof s.max === "number" && Number.isFinite(s.max)) value.max = s.max;
+    return Object.keys(value).length > 0
+      ? { id: s.id, value, disabled: false }
+      : { id: s.id, disabled: false };
+  });
+
+  const query: Record<string, unknown> = {
+    status: { option: params.status ?? "securable" },
+  };
+  if (statFilters.length > 0) {
+    query.stats = [{ type: "and", filters: statFilters }];
+  }
+  if (Object.keys(filters).length > 0) {
+    query.filters = filters;
+  }
+
+  return {
+    query,
+    sort: { price: "asc" },
+  };
+}
+
+function extractLevelReq(item: Trade2FetchListingRaw["item"]): number | null {
+  const reqs = item?.requirements;
+  if (!Array.isArray(reqs)) return null;
+  const lvl = reqs.find((r) => String(r?.name ?? "").toLowerCase() === "level");
+  const raw = lvl?.values?.[0]?.[0];
+  if (raw === undefined || raw === null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+export async function searchTradeItems(
+  config: Pick<CompanionConfig, "cacheDir" | "league">,
+  params: TradeSearchParams = {},
+): Promise<TradeSearchResult> {
+  const league = (params.league || config.league).trim();
+  const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? 5)), 10);
+  const resolvedCategory = resolveCategory(params.category);
+  if (params.category && !resolvedCategory) {
+    return {
+      ok: false,
+      league,
+      error: `Unknown Trade2 item category "${params.category}". Try e.g. boots, helmet, chest, gloves, ring, amulet, belt, staff, wand, shield, or a dotted id like armour.boots.`,
+    };
+  }
+
+  const resolvedStats: TradeResolvedStat[] = [];
+  const requestedStats = params.stats ?? [];
+  if (requestedStats.length > 0) {
+    let allStats: TradeStatEntry[];
+    try {
+      allStats = await fetchTradeStats(config);
+    } catch (err) {
+      return {
+        ok: false,
+        league,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    for (const s of requestedStats) {
+      if (s.id) {
+        const exact = allStats.find((e) => e.id === s.id);
+        resolvedStats.push({
+          input: s.id,
+          id: s.id,
+          text: exact?.text ?? s.id,
+          min: s.min,
+          max: s.max,
+        });
+      } else if (s.text) {
+        const top = matchTradeStats(allStats, s.text, 1)[0];
+        if (!top) {
+          return {
+            ok: false,
+            league,
+            error: `Could not resolve Trade2 stat matching "${s.text}". Use search_trade_stats to inspect exact stat names.`,
+          };
+        }
+        resolvedStats.push({
+          input: s.text,
+          id: top.id,
+          text: top.text,
+          min: s.min,
+          max: s.max,
+        });
+      }
+    }
+  }
+
+  const payload = buildTradeSearchPayload(params, resolvedCategory, resolvedStats);
+  const searchUrl = `https://www.pathofexile.com/api/trade2/search/poe2/${encodeURIComponent(league)}`;
+  const bucket = "www.pathofexile.com";
+
+  try {
+    assertNotRateLimited(bucket);
+    const searchRes = await fetchWithTimeout(searchUrl, {
+      method: "POST",
+      headers: {
+        "User-Agent": PUBLIC_USER_AGENT,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const rl = recordRateLimit(bucket, searchRes.status, searchRes.headers);
+    if (!searchRes.ok) {
+      const errText = await searchRes.text();
+      const hint =
+        searchRes.status === 429 && rl.retryAfterSec !== null
+          ? ` (retry after ${rl.retryAfterSec}s)`
+          : "";
+      return {
+        ok: false,
+        league,
+        error: `Trade2 search failed (${searchRes.status}${hint}): ${errText.slice(0, 240)}`,
+      };
+    }
+
+    const searchJson = (await searchRes.json()) as Trade2SearchApiResponse;
+    if (!searchJson.id) {
+      return {
+        ok: false,
+        league,
+        error: searchJson.error?.message || "Trade2 search returned no query ID.",
+      };
+    }
+    const queryId = searchJson.id;
+    const total = Number(searchJson.total ?? 0);
+    const ids = (searchJson.result ?? []).slice(0, limit);
+    const tradeUrl = `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(league)}/${encodeURIComponent(queryId)}`;
+
+    if (ids.length === 0) {
+      return {
+        ok: true,
+        league,
+        queryId,
+        tradeUrl,
+        total,
+        resolvedCategory,
+        resolvedStats,
+        listings: [],
+      };
+    }
+
+    assertNotRateLimited(bucket);
+    const fetchUrl = `https://www.pathofexile.com/api/trade2/fetch/${ids.join(",")}?query=${encodeURIComponent(queryId)}&realm=poe2`;
+    const fetchRes = await fetchWithTimeout(fetchUrl, {
+      headers: {
+        "User-Agent": PUBLIC_USER_AGENT,
+        Accept: "application/json",
+      },
+    });
+    const fetchRl = recordRateLimit(bucket, fetchRes.status, fetchRes.headers);
+    if (!fetchRes.ok) {
+      const hint =
+        fetchRes.status === 429 && fetchRl.retryAfterSec !== null
+          ? ` (retry after ${fetchRl.retryAfterSec}s)`
+          : "";
+      return {
+        ok: false,
+        league,
+        error: `Trade2 fetch failed (${fetchRes.status}${hint}). Search URL: ${tradeUrl}`,
+      };
+    }
+
+    const fetchJson = (await fetchRes.json()) as Trade2FetchApiResponse;
+    const listings: TradeListingItem[] = (fetchJson.result ?? []).map((entry) => {
+      const item = entry.item;
+      const listing = entry.listing;
+      const frameRarity =
+        typeof item?.frameType === "number" ? FRAME_TO_RARITY[item.frameType] : undefined;
+      return {
+        id: entry.id ?? "",
+        name: item?.name?.trim() || null,
+        baseType: (item?.baseType || item?.typeLine || "Unknown").trim(),
+        rarity: (item?.rarity || frameRarity || "NORMAL").toUpperCase(),
+        ilvl: typeof item?.ilvl === "number" ? item.ilvl : null,
+        levelReq: extractLevelReq(item),
+        price:
+          listing?.price &&
+          typeof listing.price.amount === "number" &&
+          listing.price.currency
+            ? {
+                amount: listing.price.amount,
+                currency: listing.price.currency,
+                type: listing.price.type,
+              }
+            : null,
+        goldFee: typeof listing?.fee === "number" ? listing.fee : null,
+        seller: listing?.account?.name ?? null,
+        indexed: listing?.indexed ?? null,
+        implicits: normalizeTradeMods(item?.implicitMods),
+        explicits: normalizeTradeMods(item?.explicitMods),
+        enchants: normalizeTradeMods(item?.enchantMods),
+        runes: normalizeTradeMods(item?.runeMods),
+        corrupted: Boolean(item?.corrupted),
+      };
+    });
+
+    return {
+      ok: true,
+      league,
+      queryId,
+      tradeUrl,
+      total,
+      resolvedCategory,
+      resolvedStats,
+      listings,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      league,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function formatTradeResultsMarkdown(res: TradeSearchResult): string {
+  if (!res.ok) {
+    return `### Trade2 Search Error (${res.league})\n- ${res.error}`;
+  }
+  const lines: string[] = [];
+  lines.push(`### PoE 2 Trade2 Results (${res.league})`);
+  const filterParts: string[] = [];
+  if (res.resolvedCategory) filterParts.push(`category=\`${res.resolvedCategory}\``);
+  for (const s of res.resolvedStats) {
+    const range =
+      s.min !== undefined && s.max !== undefined
+        ? `${s.min}..${s.max}`
+        : s.min !== undefined
+          ? `>= ${s.min}`
+          : s.max !== undefined
+            ? `<= ${s.max}`
+            : "any";
+    filterParts.push(`\`${s.text}\` (${range})`);
+  }
+  if (filterParts.length > 0) {
+    lines.push(`- Filters: ${filterParts.join(" | ")}`);
+  }
+  lines.push(`- Matches: **${res.total}** | Open search: ${res.tradeUrl}`);
+
+  if (res.listings.length === 0) {
+    lines.push("", "No matching listings found.");
+    return lines.join("\n");
+  }
+
+  lines.push("");
+  res.listings.forEach((item, idx) => {
+    const label = item.name ? `**${item.name}** (${item.baseType})` : `**${item.baseType}**`;
+    const price = item.price ? `${item.price.amount} ${item.price.currency}` : "unpriced";
+    const fee = item.goldFee !== null ? ` | fee ${item.goldFee.toLocaleString("en-US")} gold` : "";
+    const lvl = item.levelReq !== null ? ` | req Lv ${item.levelReq}` : "";
+    lines.push(`${idx + 1}. ${label} [${item.rarity}] — **${price}**${fee}${lvl}${item.corrupted ? " | Corrupted" : ""}`);
+    const allMods = [...item.enchants, ...item.runes, ...item.implicits, ...item.explicits];
+    if (allMods.length > 0) {
+      lines.push(`   - ${allMods.slice(0, 6).join(" | ")}`);
+    }
+  });
+
+  return lines.join("\n");
+}

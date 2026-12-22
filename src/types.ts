@@ -1,0 +1,692 @@
+export interface CompanionConfig {
+  repoRoot: string;
+  runtimeDir: string;
+  cacheDir: string;
+  charactersDir: string;
+  oauthTokenPath: string;
+  liveStatePath: string;
+  syncStatePath: string;
+  activeBuildPath: string;
+  league: string;
+  winUser: string;
+  gameDir: string;
+  clientLog: string;
+  latestClientLog: string;
+  myGamesDir: string | null;
+  localBuildsDir: string;
+  repoBuildsDir: string;
+  activeCharacterOverride: string;
+  oauthClientId: string;
+  oauthClientSecret: string;
+  oauthRedirectUri: string;
+  gggApiBaseUrl: string;
+  gggOAuthBaseUrl: string;
+}
+
+export interface SessionCharacter {
+  name: string;
+  className: string | null;
+  level: number | null;
+  deaths: number;
+  lastEventAt?: string;
+}
+
+export interface ZoneEntry {
+  name: string;
+  areaCode: string | null;
+  areaLevel: number | null;
+  enteredAt: string;
+}
+
+export interface LevelUpEvent {
+  timestamp: string;
+  character: string;
+  className: string;
+  level: number;
+}
+
+export interface DeathEvent {
+  timestamp: string;
+  character: string;
+  zone: string | null;
+}
+
+export interface WhisperEvent {
+  timestamp: string;
+  direction: "from" | "to";
+  player: string;
+  message: string;
+}
+
+export interface ParsedClientLog {
+  gateway: string | null;
+  gatewayPingMs: number | null;
+  activeCharacter: SessionCharacter | null;
+  sessionCharacters: SessionCharacter[];
+  currentZone: ZoneEntry | null;
+  recentZones: ZoneEntry[];
+  levelUps: LevelUpEvent[];
+  deaths: DeathEvent[];
+  totalDeaths: number;
+  whispers: WhisperEvent[];
+  parsedLines: number;
+}
+
+export interface ClientLogSuccess extends ParsedClientLog {
+  ok: true;
+  sourceFile: string;
+  mtimeIso: string;
+  mtimeMs: number;
+  sizeBytes: number;
+  secondsSinceUpdate: number;
+  likelyRunning: boolean;
+  overrideApplied: boolean;
+}
+
+export interface ClientLogError {
+  ok: false;
+  error: string;
+  sourceFile: string | null;
+  likelyRunning: false;
+}
+
+export type ClientLogResult = ClientLogSuccess | ClientLogError;
+
+export interface LocalGameConfig {
+  ok: boolean;
+  configPath: string | null;
+  settings: Record<string, string>;
+  filterFiles: string[];
+  buildPlannerFiles: string[];
+  error?: string;
+}
+
+export type LocalBuildKind = "pob2_xml" | "ingame_build";
+
+export interface LocalBuildInfo {
+  name: string;
+  path: string;
+  kind: LocalBuildKind;
+  mtimeIso: string;
+  mtimeMs: number;
+  sizeBytes: number;
+}
+
+export interface ParsedClipboardNonItem {
+  isPoeItem: false;
+  raw: string;
+}
+
+export interface ParsedClipboardItem {
+  isPoeItem: true;
+  itemClass: string | null;
+  rarity: string | null;
+  name: string | null;
+  baseType: string | null;
+  itemLevel: number | null;
+  quality: number | null;
+  sockets: string | null;
+  requirements: Record<string, string>;
+  enchantLines: string[];
+  implicits: string[];
+  explicits: string[];
+  corrupted: boolean;
+  unidentified: boolean;
+  sections: string[][];
+  raw: string;
+}
+
+export type ParsedClipboardResult = ParsedClipboardNonItem | ParsedClipboardItem;
+
+export interface ClipboardReadResult {
+  ok: boolean;
+  isPoeItem: boolean;
+  error?: string;
+  raw: string;
+  item: ParsedClipboardItem | null;
+}
+
+export interface RateLimitInfo {
+  accountPolicy: string | null;
+  accountState: string | null;
+  ipPolicy: string | null;
+  ipState: string | null;
+  retryAfterSec: number | null;
+}
+
+export type CacheSource = "live" | "cache" | "stale_cache" | "error";
+
+export type CachedFetchResult<T> =
+  | {
+      ok: true;
+      source: Exclude<CacheSource, "error">;
+      ageSec: number;
+      warning?: string;
+      data: T;
+    }
+  | {
+      ok: false;
+      source: "error";
+      error: string;
+      data: null;
+    };
+
+export interface ActiveLeague {
+  id: string;
+  text: string;
+}
+
+export type ActiveLeaguesResult =
+  | {
+      ok: true;
+      source: Exclude<CacheSource, "error">;
+      ageSec: number;
+      warning?: string;
+      activeChallengeLeague: string;
+      leagues: ActiveLeague[];
+    }
+  | {
+      ok: false;
+      source: "error";
+      error: string;
+      data: null;
+    };
+
+export interface CurrencyLine {
+  id: string;
+  name: string;
+  primaryValue: number | null;
+  volumePrimaryValue: number | null;
+  maxVolumeCurrency: string | null;
+  maxVolumeRate: number | null;
+  totalChange7d: number | null;
+}
+
+export type LiveEconomyResult =
+  | {
+      ok: true;
+      source: Exclude<CacheSource, "error">;
+      ageSec: number;
+      warning?: string;
+      league: string;
+      primaryCurrency: string;
+      ratesPerPrimary: Record<string, number>;
+      topCurrencies: CurrencyLine[];
+    }
+  | {
+      ok: false;
+      source: "error";
+      error: string;
+      data: null;
+    };
+
+export interface MetaClassStat {
+  class: string;
+  percentage: number;
+  trend: number;
+}
+
+export type MetaSnapshotResult =
+  | {
+      ok: true;
+      source: Exclude<CacheSource, "error">;
+      ageSec: number;
+      warning?: string;
+      leagueName: string;
+      leagueUrl?: string;
+      totalIndexed: number;
+      topClasses: MetaClassStat[];
+    }
+  | {
+      ok: false;
+      source: CacheSource;
+      error: string;
+      data?: null;
+    };
+
+export interface WikiSearchEntry {
+  title: string;
+  url: string;
+  summary: string | null;
+}
+
+export type WikiLookupResult =
+  | {
+      ok: true;
+      query: string;
+      source: Exclude<CacheSource, "error">;
+      results: WikiSearchEntry[];
+    }
+  | {
+      ok: false;
+      query: string;
+      error: string;
+    };
+
+export interface TradeStatEntry {
+  id: string;
+  text: string;
+  type: string;
+}
+
+export interface TradeStatFilterInput {
+  id?: string;
+  text?: string;
+  min?: number;
+  max?: number;
+}
+
+export type TradeListingStatus = "securable" | "available" | "online";
+
+export interface TradeSearchParams {
+  league?: string;
+  category?: string;
+  rarity?: string;
+  maxLevel?: number;
+  maxStr?: number;
+  maxDex?: number;
+  maxInt?: number;
+  maxPrice?: number;
+  priceCurrency?: string;
+  status?: TradeListingStatus;
+  stats?: TradeStatFilterInput[];
+  limit?: number;
+}
+
+export interface TradeResolvedStat {
+  input: string;
+  id: string;
+  text: string;
+  min?: number;
+  max?: number;
+}
+
+export interface TradeListingItem {
+  id: string;
+  name: string | null;
+  baseType: string;
+  rarity: string;
+  ilvl: number | null;
+  levelReq: number | null;
+  price: { amount: number; currency: string; type?: string } | null;
+  goldFee: number | null;
+  seller: string | null;
+  indexed: string | null;
+  implicits: string[];
+  explicits: string[];
+  enchants: string[];
+  runes: string[];
+  corrupted: boolean;
+}
+
+export type TradeSearchResult =
+  | {
+      ok: true;
+      league: string;
+      queryId: string;
+      tradeUrl: string;
+      total: number;
+      resolvedCategory: string | null;
+      resolvedStats: TradeResolvedStat[];
+      listings: TradeListingItem[];
+    }
+  | {
+      ok: false;
+      league: string;
+      error: string;
+    };
+
+export interface OAuthTokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  scope?: string;
+  token_type?: string;
+  [key: string]: unknown;
+}
+
+export interface StoredOAuthToken extends OAuthTokenResponse {
+  savedAt: number;
+  expiresAt: number | null;
+}
+
+export interface OAuthStatus {
+  configured: boolean;
+  clientType: "confidential" | "public_pkce" | "unconfigured";
+  redirectUri: string;
+  hasToken: boolean;
+  hasRefreshToken: boolean;
+  tokenValid: boolean;
+  canRefresh: boolean;
+  expiresAtIso: string | null;
+  scope: string | null;
+}
+
+export type OAuthStatusLike = Pick<OAuthStatus, "tokenValid"> & Partial<Pick<OAuthStatus, "canRefresh">>;
+
+export interface OAuthDraftEmail {
+  to: string;
+  subject: string;
+  body: string;
+}
+
+export interface OAuthLoginResult {
+  ok: true;
+  authorizeUrl: string;
+  status: OAuthStatus;
+}
+
+export interface GggItemProperty {
+  name?: string;
+  values?: Array<Array<string | number>>;
+}
+
+export interface GggGem {
+  baseType?: string;
+  typeLine?: string;
+  name?: string;
+  properties?: GggItemProperty[];
+  level?: number;
+  quality?: number;
+  enabled?: boolean;
+  corrupted?: boolean;
+}
+
+export interface GggItem {
+  id?: string;
+  inventoryId?: string;
+  x?: number;
+  rarity?: string;
+  frameType?: number;
+  name?: string;
+  baseType?: string;
+  typeLine?: string;
+  ilvl?: number;
+  properties?: GggItemProperty[];
+  requirements?: GggItemProperty[];
+  enchantMods?: string[];
+  runeMods?: string[];
+  implicitMods?: string[];
+  explicitMods?: string[];
+  craftedMods?: string[];
+  fracturedMods?: string[];
+  corrupted?: boolean;
+  socketedItems?: GggGem[];
+}
+
+export interface GggSkillEntry extends GggGem {
+  slot?: string | null;
+  gems?: GggGem[];
+  socketedItems?: GggGem[];
+}
+
+export interface GggCharacterPassives {
+  hashes?: Array<number | string>;
+  hashes_ex?: Array<number | string>;
+}
+
+export interface GggCharacterData {
+  name?: string;
+  class?: string;
+  level?: number;
+  league?: string;
+  equipment?: GggItem[];
+  skills?: GggSkillEntry[];
+  passives?: GggCharacterPassives;
+  [key: string]: unknown;
+}
+
+export interface GggCharacterPayload {
+  character: GggCharacterData;
+  [key: string]: unknown;
+}
+
+export interface GggProfileResponse {
+  uuid?: string;
+  name?: string;
+  realm?: string;
+  [key: string]: unknown;
+}
+
+export interface GggCharacterListResponse {
+  characters?: GggCharacterData[];
+  [key: string]: unknown;
+}
+
+export interface CharacterItem {
+  slot: string;
+  name: string | null;
+  baseType: string;
+  rarity: string;
+  ilvl: number | null;
+  quality: number | null;
+  levelReq: number | null;
+  enchantMods: string[];
+  runeMods: string[];
+  implicitMods: string[];
+  explicitMods: string[];
+  craftedMods: string[];
+  fracturedMods: string[];
+  corrupted: boolean;
+}
+
+export interface CharacterGem {
+  name: string;
+  level: number;
+  quality: number;
+  enabled: boolean;
+  corrupted: boolean;
+}
+
+export interface CharacterSkillGroup {
+  slot: string | null;
+  source?: string | null;
+  gems: CharacterGem[];
+}
+
+export interface CharacterBuildModel {
+  source: "ggg-oauth" | "local-xml" | "clipboard";
+  name: string;
+  className: string;
+  ascendancy: string | null;
+  level: number;
+  league: string | null;
+  fetchedAt: string;
+  equipment: CharacterItem[];
+  skillGroups: CharacterSkillGroup[];
+  passiveNodeIds: number[];
+  passiveCount: number;
+  reportedStats?: Record<string, number>;
+}
+
+export interface GearResistances {
+  fire: number;
+  cold: number;
+  lightning: number;
+  chaos: number;
+}
+
+export interface GearTotals {
+  flatLife: number;
+  flatEnergyShield: number;
+  flatMana: number;
+  strength: number;
+  dexterity: number;
+  intelligence: number;
+  allAttributes: number;
+  movementSpeed: number;
+  spirit: number;
+}
+
+export interface SlotHighlight {
+  slot: string;
+  rarity: string;
+  label: string;
+  ilvl: number | null;
+  keyMods: string[];
+}
+
+export interface BuildAnalysis {
+  gearResistances: GearResistances;
+  gearTotals: GearTotals;
+  emptySlots: string[];
+  slotHighlights: SlotHighlight[];
+  warnings: string[];
+  notes: string[];
+}
+
+export interface StoredActiveBuild {
+  build: CharacterBuildModel;
+  analysis: BuildAnalysis;
+  sourceRef: string;
+  syncedAt: string;
+}
+
+export type BuildProviderName = "ggg-oauth" | "local-xml" | "clipboard";
+export type BuildSyncSource = "auto" | BuildProviderName;
+
+export interface BuildProviderCandidate {
+  provider: BuildProviderName;
+  ref: string;
+  matchedCharacter: boolean;
+  mtimeMs?: number;
+  buildName?: string;
+}
+
+export type BuildProviderSelection =
+  | BuildProviderCandidate
+  | {
+      provider: null;
+      reason: string;
+    };
+
+export type BuildProviderConfig = Pick<CompanionConfig, "league"> &
+  Partial<
+    Pick<
+      CompanionConfig,
+      "oauthClientId" | "oauthClientSecret" | "oauthRedirectUri" | "oauthTokenPath"
+    >
+  >;
+
+export type LocalBuildRef = Pick<LocalBuildInfo, "name" | "path" | "kind" | "mtimeMs">;
+
+export interface SelectBuildProviderOptions {
+  charName?: string | null;
+  source?: BuildSyncSource;
+  localBuilds?: LocalBuildRef[];
+  oauthStatus?: OAuthStatusLike | null;
+}
+
+export interface StoredSyncState {
+  providerUsed: BuildProviderName;
+  characterName: string | null;
+  sourceRef: string;
+  rawJsonPath?: string;
+  mtimeMs?: number;
+  syncedAt: string;
+}
+
+export interface SyncAttemptFailure {
+  provider: BuildProviderName;
+  error: string;
+}
+
+export interface SyncCharacterSummary {
+  name: string;
+  class: string | null;
+  level: number | null;
+  league: string | null;
+  equippedCount: number;
+}
+
+export interface SyncSuccess {
+  ok: true;
+  providerUsed: BuildProviderName;
+  characterName: string | null;
+  sourceRef: string;
+  rawJsonPath?: string;
+  matchedActiveCharacter?: boolean;
+  syncedAt: string;
+  cached: boolean;
+  characterSummary: SyncCharacterSummary;
+  build: CharacterBuildModel;
+  analysis: BuildAnalysis;
+  attempted?: SyncAttemptFailure[];
+}
+
+export interface SyncFailure {
+  ok: false;
+  providerUsed: BuildProviderName | null;
+  characterName: string | null;
+  sourceRef?: string;
+  error: string;
+  attempted?: SyncAttemptFailure[];
+}
+
+export type SyncResult = SyncSuccess | SyncFailure;
+
+export interface BuildStatePreview {
+  ok: boolean;
+  lastSync: StoredSyncState | null;
+  activeBuild: StoredActiveBuild | null;
+  recommendedProvider: BuildProviderSelection;
+}
+
+export interface ProviderStatusEntry {
+  ready: boolean;
+  note?: string;
+  [key: string]: unknown;
+}
+
+export interface ProvidersStatus {
+  localClientLog: { ready: boolean; source: string | null };
+  localGameConfig: { ready: boolean; path: string | null };
+  windowsClipboard: { ready: boolean; helper: string };
+  gggOAuth: OAuthStatus & { ready: boolean; note: string };
+  localBuildFallback: {
+    ready: boolean;
+    count: number;
+    buildsDir: string;
+    latest: { name: string; mtimeIso: string } | null;
+    note: string;
+  };
+  trade2Api: { ready: boolean; endpoint: string; note: string };
+  wikiApi: { ready: boolean; endpoint: string };
+  publicApis: { ready: boolean; endpoints: string[] };
+}
+
+export interface SnapshotPublicApis {
+  leagues?: ActiveLeaguesResult;
+  economy?: LiveEconomyResult;
+  meta?: MetaSnapshotResult;
+}
+
+export interface UnifiedSnapshot {
+  generatedAt: string;
+  configuredLeague: string;
+  localClient: {
+    log: ClientLogResult;
+    config: LocalGameConfig;
+    builds: LocalBuildInfo[];
+  };
+  providers: ProvidersStatus;
+  publicApis: SnapshotPublicApis;
+  buildState: SyncResult | BuildStatePreview | null;
+  clipboard: ClipboardReadResult | null;
+}
+
+export interface SyncCharacterOptions {
+  charName?: string | null;
+  source?: BuildSyncSource;
+  force?: boolean;
+}
+
+export interface BuildSnapshotOptions {
+  includeEconomy?: boolean;
+  includeBuild?: boolean;
+  includeClipboard?: boolean;
+  syncBuild?: boolean;
+  charName?: string | null;
+  forceApi?: boolean;
+  forceSync?: boolean;
+}

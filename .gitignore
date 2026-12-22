@@ -1,0 +1,25 @@
+# Secrets & machine-local config
+.env
+.env.local
+local.config.json
+.agents/plugins/poe2-companion/mcp_config.json
+*cookies*
+*session*
+*token*
+
+# Dependencies & local runtime state
+node_modules/
+.runtime/
+.pob2-runtime/
+.claude/
+.dsh/
+
+# Local build exports (except placeholder)
+builds/*.xml
+builds/*.txt
+
+# Build artifacts & logs
+dist/
+*.log
+.DS_Store
+Thumbs.db

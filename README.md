@@ -1,0 +1,105 @@
+# PoE 2 AI Companion
+
+A **100% standalone**, free, open-source, **read-only** AI companion and universal **MCP server** for **Path of Exile 2** (`1.0` — **Conquerors of Wraeclast**).
+
+Clone, build, connect **any MCP-compatible AI agent** (Antigravity, Claude Desktop, Claude Code, Cursor, Windsurf, Codex, etc.), and talk naturally while you play:
+- *"I'm missing Fire Resistance — what should I upgrade?"*
+- *"Check my active character and tell me what slots are empty."*
+- *"Search Trade2 for boots with Fire Resistance under level 8 and 5 Exalted."*
+- *"Check the item I just pressed Ctrl+C on."*
+
+> **Zero external tool dependencies:** Pure TypeScript on Node.js >= 22.18 with **zero runtime npm dependencies**. No external build engines, no vendored MCP repos, no central server, no database, no game memory reading, and no gameplay automation. Only GGG OAuth 2.1 (optional, your own `client_id`) and official/public HTTP APIs are used.
+
+## Quick Start
+```bash
+git clone https://github.com/8Qbit/poe2-companion.git
+cd poe2-companion
+./tools/setup-local.sh
+npm run check
+```
+
+## Connect Any AI Agent (Universal MCP)
+Point any stdio MCP client to `dist/mcp-server.js`:
+
+```json
+{
+  "mcpServers": {
+    "poe2_companion": {
+      "command": "node",
+      "args": ["/absolute/path/to/poe2-companion/dist/mcp-server.js"]
+    }
+  }
+}
+```
+
+### MCP Tools (`poe2_companion`)
+| Tool | Description |
+|---|---|
+| `get_live_game_state` | Unified live snapshot: active character/zone/deaths/whispers from `LatestClient.txt`/`Client.txt`, loot filter, active Trade2 leagues, live `poe.ninja` economy & meta, and active build summary. |
+| `sync_active_character` | Syncs the active character natively from `ggg-oauth` (when configured), an optional local `.xml` export, or a build share code on the Windows clipboard. |
+| `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, empty core slots, warnings, equipped items, and skill groups. |
+| `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters, level/attribute caps, price cap, and returns affordable listings + a clickable Trade2 URL. |
+| `search_trade_stats` | Searches cached official Trade2 stat filter definitions (`/api/trade2/data/stats`). |
+| `read_windows_clipboard_item` | Reads and parses a `Ctrl+C` item dump from the Windows clipboard (WSL interop safe). |
+| `lookup_poe2_wiki` | Queries `poe2wiki.net` via the official MediaWiki API (cached locally) for mechanics, gems, uniques, and currencies. |
+| `get_companion_status` | Reports readiness of all local, Trade2, Wiki, public API, and OAuth providers. |
+| `draft_ggg_oauth_request` | Generates a ready-to-send `oauth@grindinggear.com` Public Client registration email draft. |
+
+## CLI Usage
+```bash
+# Unified live game state snapshot (+ sync active character)
+./tools/poe2-state snapshot --sync
+
+# Analyze active character build (gear resistances, gaps, skills)
+./tools/poe2-state analyze
+
+# Search official PoE 2 Trade2 for upgrades
+./tools/poe2-state trade --category boots --stat "fire resistance:15" --max-level 8 --max-price 5 --currency exalted --limit 3
+
+# Look up Trade2 stat IDs or poe2wiki.net articles
+./tools/poe2-state trade-stats "fire resistance"
+./tools/poe2-state wiki "Fire Resistance"
+
+# Read a Ctrl+C item from Windows clipboard or import a copied build share code
+./tools/poe2-state clipboard
+./tools/poe2-state sync --source clipboard
+
+# Check provider status or watch LatestClient.txt continuously
+./tools/poe2-state status
+./tools/poe2-state watch
+
+# Native GGG OAuth 2.1 + PKCE helpers (requires your own POE2_OAUTH_CLIENT_ID)
+./tools/poe2-state auth draft-request --email you@example.com
+./tools/poe2-state auth login
+./tools/poe2-state auth status --verify
+```
+
+## Project Layout
+```text
+src/
+  types.ts         # Shared TypeScript interfaces & discriminated unions
+  config.ts        # .env loader & portable path resolution
+  local-client.ts  # Client.txt tail parser, game config reader, Windows clipboard parser
+  character.ts     # Native GGG JSON / XML / share-code parser & build gap analyzer
+  apis.ts          # Trade2 leagues, poe.ninja economy/meta, Wiki, GGG OAuth 2.1 + PKCE
+  trade.ts         # Official PoE 2 Trade2 stat resolver, search & fetch client
+  sync.ts          # Build sync orchestration (ggg-oauth > local-xml, clipboard) & snapshots
+  cli.ts           # Standalone CLI (snapshot, sync, analyze, trade, wiki, watch, auth)
+  mcp-server.ts    # Universal zero-dependency stdio MCP server (poe2_companion)
+dist/              # Compiled JS output & declarations (gitignored, built via `npm run build`)
+test/              # Node built-in test runner suite (TypeScript)
+tools/
+  poe2-state       # Node >= 22.18 CLI wrapper
+  win-clipboard.sh # Safe WSL -> Windows clipboard reader
+  setup-local.sh   # Local build & MCP config generator
+```
+
+## Terms of Service & Privacy
+- Uses only official APIs (`api.pathofexile.com`, `/api/trade2`), public community endpoints (`poe.ninja` economy/meta, `poe2wiki.net`), local `Client.txt`, explicit user `Ctrl+C` clipboard dumps, and optional local `.xml` exports.
+- Sends a descriptive `User-Agent`, caches responses locally, and enforces both `429 Retry-After` and proactive `X-Rate-Limit-*` state/policy cooldowns.
+- Each user authenticates their own GGG account locally (`http://127.0.0.1:8789/callback` with PKCE `S256`).
+- `.env`, OAuth tokens (`.runtime/.poe2-oauth.json`, mode `0600`), local build files, and local `mcp_config.json` are gitignored.
+- Note: native build analysis sums modifiers directly on equipped items; passive tree bonuses and campaign resistance penalties apply separately in-game.
+
+## License
+Licensed under the **MIT License** (see [LICENSE](LICENSE)).

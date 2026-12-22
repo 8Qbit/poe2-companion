@@ -1,0 +1,11 @@
+{
+  "name": "poe2-companion",
+  "displayName": "PoE 2 Companion",
+  "description": "Unified Path of Exile 2 live game state (local client logs, config, clipboard, poe.ninja economy/meta, GGG OAuth 2.1 PKCE), wiki/poe2db lookups, and build sync into headless pob2.",
+  "version": "0.2.0",
+  "suggestedPrompts": [
+    "Show my live PoE 2 game state and sync my active character",
+    "Check current Divine and Exalted Orb rates in Conquerors of Wraeclast",
+    "Evaluate the item I just copied with Ctrl+C"
+  ]
+}
