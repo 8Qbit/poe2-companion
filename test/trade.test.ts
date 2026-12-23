@@ -13,7 +13,7 @@ import type {
   TradeListingItem,
   TradeStatEntry,
 } from "../src/types.ts";
-import { deriveUpgradePlan, rankUpgradeListings } from "../src/upgrades.ts";
+import { deriveUpgradePlan, rankUpgradeListings, selectBestSlotCombination } from "../src/upgrades.ts";
 
 test("trade helpers resolve category aliases, rank stats, normalize PoE 2 mod objects, and build payloads", () => {
   assert.equal(resolveCategory("boots"), "armour.boots");
@@ -219,4 +219,87 @@ test("deriveUpgradePlan and rankUpgradeListings prioritize uncapped resistances,
   assert.equal(ranked[0]?.listing.name, "Great Step");
   assert.equal(ranked[0]?.warnings.length, 0);
   assert.ok(ranked[1]?.warnings.some((w) => /Drops Dex to 80\/88/.test(w)));
+});
+
+test("selectBestSlotCombination picks optimal 2-slot bundle within totalBudget to cap elemental resistances", () => {
+  const mkCand = (name: string, amount: number, coldRes: number, fireRes: number, score: number) => ({
+    listing: {
+      id: name,
+      name,
+      baseType: "Base",
+      rarity: "RARE",
+      ilvl: 65,
+      levelReq: 55,
+      price: { amount, currency: "exalted" },
+      goldFee: null,
+      seller: null,
+      indexed: null,
+      implicits: [],
+      explicits: [],
+      enchants: [],
+      runes: [],
+      corrupted: false,
+    },
+    score,
+    statDeltas: {
+      fireRes,
+      coldRes,
+      lightningRes: 0,
+      chaosRes: 0,
+      flatLife: 0,
+      flatEnergyShield: 0,
+      flatMana: 0,
+      strength: 0,
+      dexterity: 0,
+      intelligence: 0,
+      movementSpeed: 0,
+      spirit: 0,
+    },
+    metricDeltas: null,
+    highlights: [],
+    warnings: [],
+  });
+
+  const combo = selectBestSlotCombination(
+    [
+      {
+        slot: "Boots",
+        equippedLabel: "Old Boots",
+        tradeUrl: "https://example.test/boots",
+        budgetAllocated: 5,
+        candidates: [mkCand("BootsCap", 4, 25, 0, 60), mkCand("BootsExpensive", 9, 30, 20, 90)],
+      },
+      {
+        slot: "Helmet",
+        equippedLabel: "Old Helm",
+        tradeUrl: "https://example.test/helm",
+        budgetAllocated: 5,
+        candidates: [mkCand("HelmFix", 4, 0, 20, 50)],
+      },
+    ],
+    { fire: 60, cold: 50, lightning: 75, chaos: 0 },
+    10,
+  );
+  assert.equal(combo.picks.length, 2);
+  assert.equal(combo.estimatedTotalCost, 8);
+  assert.equal(combo.remainingDeficit, 0);
+  assert.equal(combo.projectedResistances.fire, 80);
+  assert.equal(combo.projectedResistances.cold, 75);
+
+  // Never recommend a downgrade that worsens resistance deficit compared to keeping current gear.
+  const worseCombo = selectBestSlotCombination(
+    [
+      {
+        slot: "Gloves",
+        equippedLabel: "Old Gloves",
+        tradeUrl: "https://example.test/gloves",
+        budgetAllocated: 5,
+        candidates: [mkCand("BadGloves", 1, 9, -20, 5)],
+      },
+    ],
+    { fire: 75, cold: 75, lightning: 65, chaos: 0 },
+    5,
+  );
+  assert.equal(worseCombo.picks.length, 0);
+  assert.equal(worseCombo.remainingDeficit, 10);
 });

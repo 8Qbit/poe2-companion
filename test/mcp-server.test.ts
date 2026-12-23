@@ -135,6 +135,15 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
             arguments: { includeGggOAuth: false, format: "json" },
           },
         },
+        {
+          jsonrpc: "2.0",
+          id: 15,
+          method: "tools/call",
+          params: {
+            name: "optimize_runes",
+            arguments: { format: "json" },
+          },
+        },
       ],
       {
         POE2_RUNTIME_DIR: tmpRuntime,
@@ -145,11 +154,11 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
       },
     );
 
-    assert.equal(responses.length, 14);
+    assert.equal(responses.length, 15);
 
     const init = responses.find((r) => r.id === 1);
     const serverInfo = init?.result?.serverInfo as { version?: string } | undefined;
-    assert.equal(serverInfo?.version, "0.4.0");
+    assert.equal(serverInfo?.version, "0.5.0");
     const caps = init?.result?.capabilities as Record<string, unknown> | undefined;
     assert.ok(caps?.tools);
     assert.ok(caps?.resources);
@@ -157,11 +166,15 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
 
     const toolList = responses.find((r) => r.id === 8);
     const tools = toolList?.result?.tools as Array<{ name: string }> | undefined;
-    assert.equal(tools?.length, 16);
+    assert.equal(tools?.length, 20);
     assert.ok(tools?.some((t) => t.name === "lookup_currency_price"));
     assert.ok(tools?.some((t) => t.name === "find_upgrades"));
     assert.ok(tools?.some((t) => t.name === "get_build_history"));
     assert.ok(tools?.some((t) => t.name === "list_characters"));
+    assert.ok(tools?.some((t) => t.name === "optimize_runes"));
+    assert.ok(tools?.some((t) => t.name === "plan_resistance_fix"));
+    assert.ok(tools?.some((t) => t.name === "evaluate_inventory"));
+    assert.ok(tools?.some((t) => t.name === "estimate_craft_vs_buy"));
 
     const currCall = responses.find((r) => r.id === 12);
     const currText = (currCall?.result?.content as Array<{ text: string }> | undefined)?.[0]?.text ?? "{}";
@@ -178,7 +191,7 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
 
     const promptGet = responses.find((r) => r.id === 10);
     const messages = promptGet?.result?.messages as Array<{ content: { text: string } }> | undefined;
-    assert.match(messages?.[0]?.content.text ?? "", /maxPrice: 10/);
+    assert.match(messages?.[0]?.content.text ?? "", /totalBudget: 10/);
 
     const sessionRes = responses.find((r) => r.id === 11);
     const sessionContents = sessionRes?.result?.contents as Array<{ text: string }> | undefined;

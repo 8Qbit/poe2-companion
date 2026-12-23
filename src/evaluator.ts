@@ -6,6 +6,9 @@ import type {
   CharacterBuildModel,
   CharacterItem,
   CompanionConfig,
+  InventoryTriageCategory,
+  InventoryTriageEntry,
+  InventoryTriageReport,
   ItemEvaluationResult,
   ItemStatSummary,
   ParsedClipboardItem,
@@ -448,5 +451,259 @@ export function formatItemEvaluationMarkdown(res: ItemEvaluationResult): string 
     }
   }
 
+  return lines.join("\n");
+}
+
+function inferSlotFromBaseType(baseType: string, itemClass?: string | null): string | null {
+  const cls = (itemClass ?? "").trim().toLowerCase();
+  if (cls && ITEM_CLASS_TO_SLOTS[cls]?.[0]) {
+    return ITEM_CLASS_TO_SLOTS[cls]?.[0] ?? null;
+  }
+  const b = baseType.toLowerCase();
+  if (/greaves|boots|sandals|shoes|leggings|sabatons/.test(b)) return "Boots";
+  if (/helm|greathelm|cap|crown|circlet|hood|mask|visage/.test(b)) return "Helmet";
+  if (/cuirass|plate|armour|robe|vest|coat|jacket|brigandine|garb|regalia|raiment/.test(b)) return "Body Armour";
+  if (/mitts|gloves|gauntlets|wraps|bracers|grips/.test(b)) return "Gloves";
+  if (/belt|sash|buckle/.test(b)) return "Belt";
+  if (/amulet|talisman|collar|torc/.test(b)) return "Amulet";
+  if (/\bring\b|\bloop\b|\bband\b/.test(b)) return "Ring 1";
+  if (/shield|buckler|focus|quiver/.test(b)) return "Weapon 2";
+  if (/maul|mace|hammer|sword|axe|bow|crossbow|spear|flail|claw|dagger|staff|wand|sceptre/.test(b)) return "Weapon 1";
+  return null;
+}
+
+/**
+ * Pure classifier triaging a single inventory item into upgrade / price_check / vendor.
+ */
+export function classifyInventoryItem(
+  item: CharacterItem,
+  build: CharacterBuildModel | null,
+  index: number,
+  itemClass?: string | null,
+): InventoryTriageEntry {
+  const label = item.name ? `${item.name} (${item.baseType})` : item.baseType;
+  const inferredSlot = inferSlotFromBaseType(item.baseType, itemClass);
+  const resolvedClass = itemClass ?? (
+    inferredSlot === "Helmet" ? "helmets" :
+    inferredSlot === "Body Armour" ? "body armours" :
+    inferredSlot === "Gloves" ? "gloves" :
+    inferredSlot === "Boots" ? "boots" :
+    inferredSlot === "Amulet" ? "amulets" :
+    inferredSlot === "Belt" ? "belts" :
+    inferredSlot?.startsWith("Ring") ? "rings" : null
+  );
+  const { matchedSlot, equippedItem } = pickComparisonSlot(resolvedClass, build);
+  const mods = getItemAllMods(item);
+  const candStats = summarizeModLines(mods);
+
+  let category: InventoryTriageCategory = "vendor";
+  let scoreDelta: number | null = null;
+  let highlights: string[] = [];
+  let reason = "No meaningful upgrade or high-value roll detected.";
+
+  if (matchedSlot && !equippedItem) {
+    category = "upgrade";
+    highlights = [
+      ...(item.metrics ? formatMetricsLine(item.metrics) : []),
+      ...formatDeltaHighlights(candStats),
+    ];
+    reason = `Fills empty ${matchedSlot} slot.`;
+  } else if (matchedSlot && equippedItem) {
+    const eqStats = summarizeModLines(getItemAllMods(equippedItem));
+    const deltas = computeDeltas(candStats, eqStats);
+    const metricDeltas = computeMetricDeltas(item.metrics ?? null, equippedItem.metrics ?? null);
+    scoreDelta = Math.round((scoreDefenseUtility(candStats) - scoreDefenseUtility(eqStats)) * 10) / 10;
+    const dpsDelta = metricDeltas?.dps ?? metricDeltas?.pdps ?? 0;
+    highlights = [
+      ...(metricDeltas ? formatMetricsLine(metricDeltas, true) : []),
+      ...formatDeltaHighlights(deltas),
+    ];
+    if (scoreDelta > 15 || (matchedSlot.startsWith("Weapon 1") && dpsDelta >= 20)) {
+      category = "upgrade";
+      reason = dpsDelta >= 20
+        ? `Weapon DPS upgrade (+${dpsDelta} DPS) for ${matchedSlot}.`
+        : `Defensive/utility upgrade (+${scoreDelta} score) for ${matchedSlot}.`;
+    }
+  }
+
+  if (category !== "upgrade") {
+    const totalEleRes = candStats.fireRes + candStats.coldRes + candStats.lightningRes;
+    const hasSkillLevelMod = mods.some((m) => /\+\d+ to Level of all .+ Skills/i.test(m));
+    const highPdps = (item.metrics?.pdps ?? 0) >= 250;
+    if (item.rarity === "UNIQUE" || item.rarity === "RELIC") {
+      category = "price_check";
+      reason = `${item.rarity} item — check Trade2 value.`;
+    } else if (
+      totalEleRes >= 60 ||
+      candStats.chaosRes >= 20 ||
+      candStats.flatLife >= 90 ||
+      candStats.movementSpeed >= 20 ||
+      highPdps ||
+      hasSkillLevelMod
+    ) {
+      category = "price_check";
+      const triggers: string[] = [];
+      if (totalEleRes >= 60) triggers.push(`${totalEleRes}% ele res`);
+      if (candStats.chaosRes >= 20) triggers.push(`${candStats.chaosRes}% chaos res`);
+      if (candStats.flatLife >= 90) triggers.push(`+${candStats.flatLife} life`);
+      if (candStats.movementSpeed >= 20) triggers.push(`${candStats.movementSpeed}% MS`);
+      if (highPdps) triggers.push(`${item.metrics?.pdps} pDPS`);
+      if (hasSkillLevelMod) triggers.push("+Skill Levels");
+      reason = `High roll (${triggers.join(", ")}) — worth price-checking.`;
+    }
+    if (highlights.length === 0) {
+      highlights = [
+        ...(item.metrics ? formatMetricsLine(item.metrics) : []),
+        ...formatDeltaHighlights(candStats),
+      ];
+    }
+  }
+
+  return {
+    index,
+    label,
+    rarity: item.rarity,
+    ilvl: item.ilvl,
+    matchedSlot,
+    category,
+    scoreDelta,
+    highlights,
+    reason,
+  };
+}
+
+function clipboardToCharacterItem(parsed: ParsedClipboardItem): CharacterItem {
+  return {
+    slot: "Inventory",
+    name: parsed.name && parsed.name !== parsed.baseType ? parsed.name : null,
+    baseType: parsed.baseType ?? parsed.itemClass ?? "Unknown Base",
+    rarity: (parsed.rarity ?? "NORMAL").toUpperCase(),
+    ilvl: parsed.itemLevel,
+    quality: parsed.quality,
+    levelReq: parsed.requirements.level ? Number(parsed.requirements.level) || null : null,
+    enchantMods: parsed.enchantLines.map(stripTagSuffix),
+    runeMods: [],
+    implicitMods: parsed.implicits.map(stripTagSuffix),
+    explicitMods: parsed.explicits.map(stripTagSuffix),
+    craftedMods: [],
+    fracturedMods: [],
+    corrupted: parsed.corrupted,
+    ...(parsed.metrics ? { metrics: parsed.metrics } : {}),
+  };
+}
+
+/**
+ * Batch triage GGG OAuth backpack inventory or an array of raw Ctrl+C item dumps.
+ */
+export async function evaluateInventory(
+  config: CompanionConfig,
+  { rawItems, priceCheckTop = false }: { rawItems?: string[]; priceCheckTop?: boolean } = {},
+): Promise<InventoryTriageReport> {
+  const active = readActiveBuild(config);
+  const build = active?.build ?? null;
+
+  let items: Array<{ item: CharacterItem; itemClass?: string | null }> = [];
+  let source: "ggg-inventory" | "raw-items" = "ggg-inventory";
+
+  if (Array.isArray(rawItems) && rawItems.length > 0) {
+    source = "raw-items";
+    for (const raw of rawItems) {
+      const parsed = parseClipboardItemText(raw);
+      if (!parsed.isPoeItem) continue;
+      items.push({ item: clipboardToCharacterItem(parsed), itemClass: parsed.itemClass });
+    }
+  } else {
+    const inv = build?.inventory ?? [];
+    if (inv.length === 0) {
+      return {
+        ok: false,
+        error:
+          "No inventory items available in active build. GGG OAuth populates `inventory` automatically; before OAuth is active, pass `rawItems` (Ctrl+C item dumps) for batch triage.",
+      };
+    }
+    items = inv.map((item) => ({ item }));
+  }
+
+  const upgrades: InventoryTriageEntry[] = [];
+  const priceChecks: InventoryTriageEntry[] = [];
+  const vendor: InventoryTriageEntry[] = [];
+
+  items.forEach(({ item, itemClass }, idx) => {
+    const entry = classifyInventoryItem(item, build, idx, itemClass);
+    if (entry.category === "upgrade") upgrades.push(entry);
+    else if (entry.category === "price_check") priceChecks.push(entry);
+    else vendor.push(entry);
+  });
+
+  if (priceCheckTop && priceChecks.length > 0) {
+    for (const entry of priceChecks.slice(0, 3)) {
+      const orig = items[entry.index];
+      if (!orig) continue;
+      const stats = summarizeModLines(getItemAllMods(orig.item));
+      const catKey = (orig.itemClass ?? "").toLowerCase();
+      const category = ITEM_CLASS_TO_TRADE_CATEGORY[catKey];
+      if (entry.rarity === "UNIQUE" && orig.item.name) {
+        entry.priceCheck = await searchTradeItems(config, {
+          name: orig.item.name,
+          category,
+          status: "securable",
+          limit: 3,
+        });
+      } else if (category) {
+        const filters: TradeStatFilterInput[] = [];
+        if (stats.fireRes >= 20 && filters.length < 2) filters.push({ text: "fire resistance", min: Math.floor(stats.fireRes * 0.8) });
+        if (stats.coldRes >= 20 && filters.length < 2) filters.push({ text: "cold resistance", min: Math.floor(stats.coldRes * 0.8) });
+        if (stats.lightningRes >= 20 && filters.length < 2) filters.push({ text: "lightning resistance", min: Math.floor(stats.lightningRes * 0.8) });
+        if (stats.flatLife >= 60 && filters.length < 3) filters.push({ text: "maximum life", min: Math.floor(stats.flatLife * 0.8) });
+        entry.priceCheck = await searchTradeItems(config, {
+          category,
+          stats: filters,
+          status: "securable",
+          limit: 3,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    characterName: build?.name ?? null,
+    source,
+    totalScanned: items.length,
+    upgrades,
+    priceChecks,
+    vendor,
+  };
+}
+
+export function formatInventoryTriageMarkdown(report: InventoryTriageReport): string {
+  if (!report.ok) {
+    return `### Inventory Triage\n- ${report.error}`;
+  }
+  const lines: string[] = [];
+  lines.push(
+    `### Inventory Triage${report.characterName ? ` — ${report.characterName}` : ""} (${report.totalScanned} scanned, \`${report.source}\`)`,
+  );
+  lines.push(
+    `- Upgrades: **${report.upgrades.length}** | Price-Check: **${report.priceChecks.length}** | Vendor: **${report.vendor.length}**`,
+  );
+
+  const renderGroup = (title: string, list: InventoryTriageEntry[]): void => {
+    if (list.length === 0) return;
+    lines.push("", `#### ${title}`);
+    for (const e of list) {
+      const priceNote = e.priceCheck?.ok && e.priceCheck.listings[0]?.price
+        ? ` | floor **${e.priceCheck.listings[0].price.amount} ${e.priceCheck.listings[0].price.currency}**`
+        : "";
+      lines.push(`- **${e.label}** [${e.rarity}${e.matchedSlot ? `, ${e.matchedSlot}` : ""}]${priceNote} — ${e.reason}`);
+      if (e.highlights.length > 0) {
+        lines.push(`  - ${e.highlights.slice(0, 6).join(" | ")}`);
+      }
+    }
+  };
+
+  renderGroup("Potential Upgrades", report.upgrades);
+  renderGroup("Worth Price-Checking", report.priceChecks);
+  renderGroup("Likely Vendor", report.vendor);
   return lines.join("\n");
 }

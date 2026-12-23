@@ -72,13 +72,17 @@ On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Progr
 | `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, embedded DPS/mana/overcap/attribute-margin stats, passive tree Keystones & Notables (when cached), empty core slots, 0% weapon quality & gem anti-synergy warnings, equipped items, GGG OAuth `inventory` (when available), and skill groups with weapon-set tags. |
 | `find_upgrades` | Build-aware Trade2 upgrade finder: reads `active-build.json` resistance/attribute caps & Keystones (`Chaos Inoculation`, `Iron Reflexes`), searches official Trade2 (with relaxed fallback), and ranks the **TOP 3** upgrades by net build utility. |
 | `get_build_history` | Reads timestamped character progression snapshots and the latest upgrade diff (Lv, passives, Life, DPS, resistances, changed slots, added/removed Keystones) from `.runtime/history/` (0 network calls). |
+| `optimize_runes` | Analyzes socketed Runes & Soul Cores on the active build (0 network calls) and recommends tier upgrades (`Lesser`/`Normal` → `Greater`), element swaps from overcapped resistances, weapon Iron Rune upgrades, and Chaos Soul Core notes. |
+| `plan_resistance_fix` | Multi-slot resistance & budget planner: combines free Rune upgrades/swaps with an optimal 1–2 slot Trade2 bundle inside one total budget to cap Fire/Cold/Lightning resistances. |
+| `evaluate_inventory` | Batch triage of GGG OAuth backpack `inventory` (or raw `Ctrl+C` item dumps) into Potential Upgrades, Worth Price-Checking, and Likely Vendor. |
+| `estimate_craft_vs_buy` | Compares crafting currency costs (quality orbs, Artificer's Orb, Exalted slams via cached `poe.ninja` prices) against official Trade2 replacement floor price. |
 | `list_characters` | Discovers characters across `active-build.json`, `Client.txt`, local XML builds, history, and optionally live GGG OAuth `GET /character/poe2`. |
 | `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters (skips broken pseudo stats like Movement Speed), equipment filters (`minDps`, `minPdps`, `minEdps`, `minArmour`, `minEvasion`, `minEs`, `minSpirit`, `minBlock`), `sort`, level/attribute caps, relative or fixed-currency price caps, item metrics (`pDPS`/`DPS`/`APS`/`AR`/`EV`/`ES`/`Block`/`Spirit`), and a clickable Trade2 URL. |
 | `search_trade_stats` | Searches cached official Trade2 stat filter definitions (`/api/trade2/data/stats`). |
 | `lookup_currency_price` | Looks up current `poe.ninja` exchange prices (Exalted / Chaos / Divine) for any specific currency, orb, or fragment from the local economy cache (supports `cacheOnly: true`). |
 | `read_windows_clipboard_item` | Reads and parses a `Ctrl+C` item dump from the Windows clipboard (WSL interop safe). |
-| `evaluate_clipboard_item` | Compares a `Ctrl+C` item directly against the matching equipped slot (resistance/Life/ES/Mana/MS/attribute/Spirit deltas) with optional Trade2 price check (`checkPrice: true`). |
-| `get_session_stats` | Local zone/map session analytics from `LatestClient.txt`/`Client.txt` (combat vs town/hideout %, average run times, deaths, level-ups, whispers — 0 network calls). |
+| `evaluate_clipboard_item` | Compares a `Ctrl+C` item directly against the matching equipped slot (resistance/Life/ES/Mana/MS/attribute/Spirit deltas plus weapon `pDPS`/`eDPS`/`DPS`/`APS` & armour `AR`/`EV`/`ES`/`Block` deltas) with optional Trade2 price check (`checkPrice: true`). |
+| `get_session_stats` | Local zone/map session analytics from `LatestClient.txt`/`Client.txt` (combat vs town/hideout %, average run times, deaths & death danger profile with build risk hints, level-ups, and parsed trade whisper totals — 0 network calls). |
 | `inspect_loot_filter` | Read-only inspection of active loot filter status (account-synced or local `.filter`), load flag, and file age/version hints (0 network calls, never modifies game files). |
 | `lookup_poe2_wiki` | Queries `poe2wiki.net` via the official MediaWiki API (cached locally, with `{{Item}}` infobox fallback when `extracts` is empty) for mechanics, gems, uniques, and currencies. |
 | `get_companion_status` | Reports readiness of all local, Trade2, Wiki, public API, and OAuth providers. |
@@ -97,10 +101,10 @@ On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Progr
 ### MCP Prompts (Universal Shortcuts)
 | Prompt | Arguments | What it guides the AI to do |
 |---|---|---|
-| `fix-resistances` | `budget?`, `currency?` | Read `poe2://active-build`, find resistance/empty-slot gaps, and search Trade2 within level/attribute caps. |
+| `fix-resistances` | `budget?`, `currency?` | Call `optimize_runes` (0 network calls) first, then `plan_resistance_fix` to combine Rune swaps with an optimal 1–2 slot Trade2 bundle within budget. |
 | `evaluate-drop` | `checkPrice?` | Run `evaluate_clipboard_item` on the copied `Ctrl+C` item and advise keep/equip/skip. |
-| `session-recap` | — | Summarize `poe2://session-stats` and `poe2://live-state` (clear speed, hideout %, deaths, level-ups). |
-| `upgrade-slot` | `slot`, `budget?`, `currency?` | Analyze a specific slot and search Trade2 for concrete upgrades with trade-offs. |
+| `session-recap` | — | Summarize `poe2://session-stats` and `poe2://live-state` (clear speed, hideout %, death profile & risk hints, level-ups, and trade whisper totals). |
+| `upgrade-slot` | `slot`, `budget?`, `currency?` | Analyze a specific slot and call `find_upgrades` for the **TOP 3** ranked Trade2 upgrades with trade-offs. |
 
 ### Local Disk Caching (`.runtime/`)
 | File / Cache Key | TTL | Purpose |
@@ -113,7 +117,7 @@ On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Progr
 | `.runtime/cache/trade2_leagues.json` | 30 min | Official `/api/trade2/data/leagues` list. |
 | `.runtime/cache/wiki_*.json` | 1 hour | `poe2wiki.net` search results, extracts, and `{{Item}}` infobox revisions. |
 | `.runtime/cache/trade2_stats.json` | 24 hours | Official `/api/trade2/data/stats` stat definitions. |
-| `.runtime/cache/poe2_passive_tree_index.json` | 7 days | Compact (~200 KB) Keystone/Notable lookup index built from GGG's official `poe2-skilltree-export`. |
+| `.runtime/cache/poe2_passive_tree_index.json` | 7 days | Compact (~310 KB) Keystone/Notable lookup index built from GGG's official `poe2-skilltree-export`. |
 
 ## CLI Usage
 ```bash
@@ -127,6 +131,12 @@ On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Progr
 # Smart build-aware upgrade finder (ranks TOP 3 Trade2 listings by net build utility)
 ./tools/poe2-state upgrades --slot Boots --max-price 5 --limit 3
 ./tools/poe2-state upgrades --focus dps --limit 3
+
+# Analyze Runes/Soul Cores, plan multi-slot resistance fix, triage inventory, or check craft vs buy
+./tools/poe2-state runes
+./tools/poe2-state plan-res --budget 10 --currency exalted --slots 2
+./tools/poe2-state triage
+./tools/poe2-state craft-check --slot "Weapon 1" --cache-only
 
 # View build progression history & discovered characters
 ./tools/poe2-state history
@@ -170,10 +180,12 @@ src/
   local-client.ts  # Client.txt tail parser, game config reader, Windows clipboard parser
   character.ts     # Native GGG JSON / XML / share-code parser, weapon/armour metrics & build analyzer
   passives.ts      # Compact PoE 2 passive tree Keystone/Notable index (GGG official export)
+  runes.ts         # Rune & Soul Core tier/element swap optimizer (0 network calls)
+  crafting.ts      # Craft vs. Buy currency cost estimator (poe.ninja vs Trade2)
   history.ts       # Deduplicated .runtime/history/ snapshots & upgrade diffs
-  evaluator.ts     # Ctrl+C item evaluator (mods + weapon DPS/defence metrics + optional price check)
-  upgrades.ts      # Build-aware Trade2 upgrade planner & net-utility ranker
-  session.ts       # Map/zone session tracker (durations, hideout %, deaths, level-ups)
+  evaluator.ts     # Ctrl+C item evaluator, batch inventory triage & Trade2 price checks
+  upgrades.ts      # Build-aware Trade2 upgrade planner & multi-slot resistance budget optimizer
+  session.ts       # Map/zone session tracker, death danger profile & trade whisper parser
   apis.ts          # Trade2 leagues, poe.ninja economy/meta, currency lookup & Wiki client
   trade.ts         # Official PoE 2 Trade2 stat resolver, search & fetch client
   sync.ts          # Build sync orchestration (ggg-oauth > local-xml, clipboard), char list & snapshots
@@ -187,7 +199,7 @@ tools/
 ```
 
 ## Terms of Service & Privacy
-- Uses only official APIs (`api.pathofexile.com`, `/api/trade2`), public community endpoints (`poe.ninja` economy/meta, `poe2wiki.net`), local `Client.txt`, explicit user `Ctrl+C` clipboard dumps, and optional local `.xml` exports.
+- Uses only official APIs (`api.pathofexile.com`, `/api/trade2`, `grindinggear/poe2-skilltree-export`), public community endpoints (`poe.ninja` economy/meta, `poe2wiki.net`), local `Client.txt`, explicit user `Ctrl+C` clipboard dumps, and optional local `.xml` exports.
 - Sends a descriptive `User-Agent`, caches responses locally, and enforces both `429 Retry-After` and proactive `X-Rate-Limit-*` state/policy cooldowns.
 - Each user authenticates their own GGG account locally (`http://127.0.0.1:8789/callback` with PKCE `S256`).
 - `.env`, OAuth tokens (`.runtime/.poe2-oauth.json`, mode `0600`), local build files, and local `mcp_config.json` are gitignored.

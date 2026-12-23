@@ -8,7 +8,13 @@ import {
 } from "./apis.ts";
 import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
-import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
+import { estimateCraftVsBuy, formatCraftVsBuyMarkdown } from "./crafting.ts";
+import {
+  evaluateClipboardItem,
+  evaluateInventory,
+  formatInventoryTriageMarkdown,
+  formatItemEvaluationMarkdown,
+} from "./evaluator.ts";
 import {
   formatBuildHistoryMarkdown,
   readBuildHistory,
@@ -18,6 +24,7 @@ import {
   inspectLootFilter,
   readWindowsClipboardItem,
 } from "./local-client.ts";
+import { formatRuneOptimizationMarkdown, optimizeRunes } from "./runes.ts";
 import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
   VALID_BUILD_SYNC_SOURCES,
@@ -36,7 +43,12 @@ import {
   searchTradeItems,
   searchTradeStats,
 } from "./trade.ts";
-import { findBuildUpgrades, formatUpgradeSearchMarkdown } from "./upgrades.ts";
+import {
+  findBuildUpgrades,
+  formatResistancePlanMarkdown,
+  formatUpgradeSearchMarkdown,
+  planResistanceFix,
+} from "./upgrades.ts";
 import type {
   BuildSyncSource,
   CompanionConfig,
@@ -452,6 +464,72 @@ const TOOLS: McpToolDefinition[] = [
     },
   },
   {
+    name: "optimize_runes",
+    description:
+      "Analyze socketed Runes & Soul Cores on the active build (0 network calls) and recommend tier upgrades (Lesser/Normal -> Greater), element swaps from overcapped resistances, weapon Iron Rune upgrades, and Chaos Soul Core notes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "plan_resistance_fix",
+    description:
+      "Multi-slot resistance & budget planner: combines free Rune upgrades/swaps with an optimal 1-2 slot Trade2 upgrade bundle inside a single total budget to cap Fire/Cold/Lightning resistances.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        totalBudget: { type: "number", default: 10 },
+        priceCurrency: { type: "string", default: "exalted" },
+        maxSlots: { type: "number", default: 2 },
+        slots: { type: "array", items: { type: "string" } },
+        includeRuneSwaps: { type: "boolean", default: true },
+        status: { type: "string", enum: ["securable", "available", "online"], default: "securable" },
+        league: { type: "string" },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "evaluate_inventory",
+    description:
+      "Batch triage GGG OAuth backpack inventory (`build.inventory`) or an array of raw Ctrl+C item dumps into Potential Upgrades, Worth Price-Checking, and Likely Vendor.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        rawItems: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional raw Ctrl+C item dumps when GGG OAuth inventory is unavailable.",
+        },
+        priceCheckTop: { type: "boolean", default: false },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "estimate_craft_vs_buy",
+    description:
+      "Compare crafting currency costs (quality orbs, Artificer's Orb, Exalted slams via cached poe.ninja prices) against official Trade2 replacement floor price for an equipped slot or Ctrl+C item.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slot: { type: "string", description: "Equipped slot in active build (e.g. 'Weapon 1', 'Helmet'). Uses Windows clipboard if omitted." },
+        rawText: { type: "string", description: "Optional raw Ctrl+C item dump." },
+        compareTrade: { type: "boolean", default: true },
+        cacheOnly: { type: "boolean", default: false },
+        league: { type: "string" },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "draft_ggg_oauth_request",
     description:
       "Generate a ready-to-send email draft for oauth@grindinggear.com requesting an OAuth 2.1 Public Client (PKCE) for the free, open-source, standalone PoE2 AI Companion tool.",
@@ -742,6 +820,64 @@ async function callTool(
           : formatCharacterListMarkdown(report);
       return { content: [{ type: "text", text }], isError: false };
     }
+    case "optimize_runes": {
+      const active = await loadActiveBuildWithPassives(config);
+      const report = active
+        ? optimizeRunes(active.build, active.analysis)
+        : { ok: false as const, error: "No active build synced yet. Run `sync_active_character` first." };
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(report, null, 2)
+          : formatRuneOptimizationMarkdown(report);
+      return { content: [{ type: "text", text }], isError: !report.ok };
+    }
+    case "plan_resistance_fix": {
+      const slots = Array.isArray(args.slots)
+        ? args.slots.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : undefined;
+      const res = await planResistanceFix(config, {
+        totalBudget: asNumber(args.totalBudget),
+        priceCurrency: asString(args.priceCurrency),
+        maxSlots: asNumber(args.maxSlots),
+        slots,
+        includeRuneSwaps: asBoolean(args.includeRuneSwaps, true),
+        status: asTradeStatus(args.status),
+        league: asString(args.league),
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(res, null, 2)
+          : formatResistancePlanMarkdown(res);
+      return { content: [{ type: "text", text }], isError: !res.ok };
+    }
+    case "evaluate_inventory": {
+      const rawItems = Array.isArray(args.rawItems)
+        ? args.rawItems.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : undefined;
+      const report = await evaluateInventory(config, {
+        rawItems,
+        priceCheckTop: asBoolean(args.priceCheckTop, false),
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(report, null, 2)
+          : formatInventoryTriageMarkdown(report);
+      return { content: [{ type: "text", text }], isError: !report.ok };
+    }
+    case "estimate_craft_vs_buy": {
+      const report = await estimateCraftVsBuy(config, {
+        slot: asString(args.slot),
+        rawText: asString(args.rawText),
+        compareTrade: asBoolean(args.compareTrade, true),
+        cacheOnly: asBoolean(args.cacheOnly, false),
+        league: asString(args.league),
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(report, null, 2)
+          : formatCraftVsBuyMarkdown(report);
+      return { content: [{ type: "text", text }], isError: !report.ok };
+    }
     case "draft_ggg_oauth_request": {
       const draft = draftOAuthRequestEmail({
         appName: asString(args.appName) || "PoE2 AI Companion",
@@ -841,7 +977,7 @@ function getPromptMessages(
             role: "user",
             content: {
               type: "text",
-              text: `Read \`poe2://active-build\` (0 network calls), identify the character's lowest resistances and any empty core slots, then call \`find_upgrades\` (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}", focus: "resistances", limit: 3). Summarize the TOP 3 upgrades with clickable Trade2 links.`,
+              text: `First call \`optimize_runes\` (0 network calls) to see free Rune tier upgrades/swaps, then call \`plan_resistance_fix\` (totalBudget: ${budget}, priceCurrency: "${currency}", maxSlots: 2, status: "securable") to combine Rune adjustments with affordable Trade2 upgrades that reach the 75% elemental resistance cap.`,
             },
           },
         ],
@@ -869,7 +1005,7 @@ function getPromptMessages(
             role: "user",
             content: {
               type: "text",
-              text: "Read `poe2://session-stats` and `poe2://live-state` (both 0 network calls) and give a concise recap of active character, zone/maps cleared, combat vs town/hideout %, deaths, level-ups, and recent whispers.",
+              text: "Read `poe2://session-stats` and `poe2://live-state` (both 0 network calls) and give a concise recap of active character, zone/maps cleared, combat vs town/hideout %, deaths & death profile/risk hints, level-ups, and trade whisper summary.",
             },
           },
         ],
@@ -911,7 +1047,7 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
           resources: { subscribe: false, listChanged: false },
           prompts: { listChanged: false },
         },
-        serverInfo: { name: "poe2-companion", version: "0.4.0" },
+        serverInfo: { name: "poe2-companion", version: "0.5.0" },
       });
       return;
     }

@@ -7,7 +7,7 @@ import type {
   RateLimitInfo,
 } from "./types.ts";
 
-export const PUBLIC_USER_AGENT = "poe2-companion/0.4 (+https://github.com/8Qbit/poe2-companion)";
+export const PUBLIC_USER_AGENT = "poe2-companion/0.5 (+https://github.com/8Qbit/poe2-companion)";
 export const REQUEST_TIMEOUT_MS = 10_000;
 const rateLimitCooldownUntilMs = new Map<string, number>();
 

@@ -5,9 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { analyzeCharacterBuild } from "../src/character.ts";
 import { loadConfig } from "../src/config.ts";
-import { evaluateClipboardItem } from "../src/evaluator.ts";
+import { evaluateClipboardItem, evaluateInventory } from "../src/evaluator.ts";
 import { inspectLootFilter } from "../src/local-client.ts";
-import { analyzeClientLogSession, classifyZone, parseLogTimestampMs } from "../src/session.ts";
+import { analyzeClientLogSession, classifyZone, parseLogTimestampMs, parseTradeWhisper } from "../src/session.ts";
 import type { CharacterBuildModel } from "../src/types.ts";
 
 test("analyzeClientLogSession tracks durations, excludes login idle time, and classifies zones", () => {
@@ -39,9 +39,144 @@ test("analyzeClientLogSession tracks durations, excludes login idle time, and cl
   assert.equal(stats.averageMapDurationSec, 210);
   assert.equal(stats.hideoutPercent, 12.5);
   assert.equal(stats.totalDeaths, 1);
-  assert.equal(stats.recentRuns[0]?.deaths, 1);
-  assert.equal(stats.recentRuns[0]?.levelUps, 1);
-  assert.equal(stats.recentWhispers.length, 1);
+    assert.equal(stats.recentRuns[0]?.deaths, 1);
+    assert.equal(stats.recentRuns[0]?.levelUps, 1);
+    assert.equal(stats.recentWhispers.length, 1);
+    assert.equal(stats.deathProfile.deadliestZone, "Forest Map");
+    assert.equal(stats.deathProfile.highestDeathAreaLevel, 65);
+});
+
+test("parseTradeWhisper extracts incoming/outgoing amounts and evaluateInventory triages items", async () => {
+  const wh1 = parseTradeWhisper({
+    timestamp: "2026/12/23 12:00:00",
+    direction: "from",
+    player: "BuyerA",
+    message: "Hi, I would like to buy your Dusk Vigil listed for 3 exalted in Conquerors of Wraeclast (stash tab \"Sale\")",
+  });
+  assert.equal(wh1?.direction, "incoming");
+  assert.equal(wh1?.item, "Dusk Vigil");
+  assert.equal(wh1?.priceAmount, 3);
+  assert.equal(wh1?.priceCurrency, "exalted");
+
+  const wh2 = parseTradeWhisper({
+    timestamp: "2026/12/23 12:05:00",
+    direction: "to",
+    player: "SellerB",
+    message: "WTB Greater Jeweller's Orb 5 c",
+  });
+  assert.equal(wh2?.direction, "outgoing");
+  assert.equal(wh2?.priceAmount, 5);
+  assert.equal(wh2?.priceCurrency, "chaos");
+
+  const logSample = [
+    "2026/12/23 12:00:00 1 1111 [INFO Client 1] @From BuyerA: Hi, I would like to buy your Dusk Vigil listed for 3 exalted in Conquerors of Wraeclast",
+    "2026/12/23 12:01:00 2 1111 [INFO Client 1] @From BuyerB: Hi, I would like to buy your Ruby Ring listed for 2 exalted in Conquerors of Wraeclast",
+    "2026/12/23 12:02:00 3 1111 [INFO Client 1] @To SellerC: Hi, I would like to buy your Boots listed for 4 chaos in Conquerors of Wraeclast",
+  ].join("\n");
+  const stats = analyzeClientLogSession(logSample);
+  assert.equal(stats.tradeSummary.totalTradeWhispers, 3);
+  assert.equal(stats.tradeSummary.incomingCurrencyTotals.exalted, 5);
+  assert.equal(stats.tradeSummary.outgoingCurrencyTotals.chaos, 4);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "poe2-triage-test-"));
+  try {
+    const cfg = loadConfig(tmpDir);
+    const build: CharacterBuildModel = {
+      source: "ggg-oauth",
+      name: "TriageHero",
+      className: "Duelist",
+      ascendancy: null,
+      level: 70,
+      league: "Conquerors of Wraeclast",
+      fetchedAt: new Date().toISOString(),
+      equipment: [
+        {
+          slot: "Helmet",
+          name: "Weak Helm",
+          baseType: "Iron Helm",
+          rarity: "RARE",
+          ilvl: 40,
+          quality: 0,
+          levelReq: 30,
+          enchantMods: [],
+          runeMods: [],
+          implicitMods: [],
+          explicitMods: ["+10 to maximum Life"],
+          craftedMods: [],
+          fracturedMods: [],
+          corrupted: false,
+        },
+      ],
+      inventory: [
+        {
+          slot: "Inventory",
+          name: "Mega Helm",
+          baseType: "Goliath Greathelm",
+          rarity: "RARE",
+          ilvl: 70,
+          quality: 0,
+          levelReq: 58,
+          enchantMods: [],
+          runeMods: [],
+          implicitMods: [],
+          explicitMods: ["+120 to maximum Life", "+35% to Cold Resistance"],
+          craftedMods: [],
+          fracturedMods: [],
+          corrupted: false,
+        },
+        {
+          slot: "Inventory",
+          name: "Unique Charm",
+          baseType: "Ruby Charm",
+          rarity: "UNIQUE",
+          ilvl: 60,
+          quality: 0,
+          levelReq: 40,
+          enchantMods: [],
+          runeMods: [],
+          implicitMods: [],
+          explicitMods: [],
+          craftedMods: [],
+          fracturedMods: [],
+          corrupted: false,
+        },
+        {
+          slot: "Inventory",
+          name: "Vendor Helm",
+          baseType: "Leather Cap",
+          rarity: "RARE",
+          ilvl: 10,
+          quality: 0,
+          levelReq: 5,
+          enchantMods: [],
+          runeMods: [],
+          implicitMods: [],
+          explicitMods: ["+5 to Accuracy Rating"],
+          craftedMods: [],
+          fracturedMods: [],
+          corrupted: false,
+        },
+      ],
+      skillGroups: [],
+      passiveNodeIds: [],
+      passiveCount: 0,
+    };
+    fs.mkdirSync(cfg.runtimeDir, { recursive: true });
+    fs.writeFileSync(
+      cfg.activeBuildPath,
+      JSON.stringify({ build, analysis: analyzeCharacterBuild(build), sourceRef: "test", syncedAt: new Date().toISOString() }),
+      "utf8",
+    );
+    const triage = await evaluateInventory(cfg);
+    assert.equal(triage.ok, true);
+    if (triage.ok) {
+      assert.equal(triage.upgrades.length, 1);
+      assert.equal(triage.priceChecks.length, 1);
+      assert.equal(triage.vendor.length, 1);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("evaluateClipboardItem computes exact deltas against equipped slot and empty slot", async () => {

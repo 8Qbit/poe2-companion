@@ -7,6 +7,8 @@ import {
   extractWikiInfoboxSummary,
   lookupCurrencyPrice,
 } from "../src/apis.ts";
+import { loadConfig } from "../src/config.ts";
+import { estimateCraftVsBuy } from "../src/crafting.ts";
 import {
   buildOAuthUserAgent,
   draftOAuthRequestEmail,
@@ -43,9 +45,9 @@ test("parseRateLimitHeaders and proactive recordRateLimit enforce GGG policy/sta
   clearRateLimitState();
 });
 
-test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.4 tool", () => {
+test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.5 tool", () => {
   const ua = buildOAuthUserAgent({ oauthClientId: "poe2-test-client" });
-  assert.match(ua, /^OAuth poe2-test-client\/0\.4 \(contact: https:\/\/github\.com\/8Qbit\/poe2-companion\)$/);
+  assert.match(ua, /^OAuth poe2-test-client\/0\.5 \(contact: https:\/\/github\.com\/8Qbit\/poe2-companion\)$/);
 
   const draft = draftOAuthRequestEmail({ contactEmail: "dev@example.com" });
   assert.equal(draft.to, "oauth@grindinggear.com");
@@ -204,4 +206,72 @@ test("buildCompactPassiveIndex compacts Keystones/Notables and resolvePassiveNod
   assert.deepEqual(resolved.keystones.map((k) => k.name), ["Iron Reflexes"]);
   assert.deepEqual(resolved.ascendancyNotables.map((n) => n.name), ["Earthbreaker"]);
   assert.deepEqual(resolved.notables.map((n) => n.name), ["Heavy Weaponry"]);
+});
+
+test("estimateCraftVsBuy prices quality/socket/slam upgrades from cache and skips corrupted items", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "poe2-craft-test-"));
+  try {
+    const cfg = loadConfig(tmpRoot);
+    fs.mkdirSync(cfg.cacheDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cfg.cacheDir, "economy_Conquerors_of_Wraeclast.json"),
+      JSON.stringify({
+        fetchedAt: Date.now(),
+        data: {
+          core: { primary: "divine", rates: { exalted: 200, chaos: 20 } },
+          items: [
+            { id: "whetstone", name: "Blacksmith's Whetstone" },
+            { id: "artificer", name: "Artificer's Orb" },
+            { id: "exalted", name: "Exalted Orb" },
+          ],
+          lines: [
+            { id: "whetstone", primaryValue: 0.0005, volumePrimaryValue: 100 },
+            { id: "artificer", primaryValue: 0.005, volumePrimaryValue: 100 },
+            { id: "exalted", primaryValue: 0.005, volumePrimaryValue: 5000 },
+          ],
+        },
+      }),
+      "utf8",
+    );
+
+    const rareWeapon = [
+      "Item Class: Two Hand Maces",
+      "Rarity: Rare",
+      "Doom Maul",
+      "Anvil Maul",
+      "--------",
+      "Quality: +10% (augmented)",
+      "--------",
+      "Item Level: 72",
+      "--------",
+      "90% increased Physical Damage",
+      "+2 to Level of all Melee Skills",
+    ].join("\n");
+    const est = await estimateCraftVsBuy(cfg, {
+      rawText: rareWeapon,
+      compareTrade: false,
+      cacheOnly: true,
+    });
+    assert.equal(est.ok, true);
+    if (est.ok) {
+      assert.equal(est.recommendation, "craft");
+      assert.equal(est.economySource, "cache");
+      // 10 whetstones (1 Ex) + 1 artificer (1 Ex) + 2 exalted slams (2 Ex) = 4 Ex
+      assert.equal(est.totalEstimatedExalted, 4);
+    }
+
+    const corrupted = `${rareWeapon}\nCorrupted`;
+    const skip = await estimateCraftVsBuy(cfg, {
+      rawText: corrupted,
+      compareTrade: false,
+      cacheOnly: true,
+    });
+    assert.equal(skip.ok, true);
+    if (skip.ok) {
+      assert.equal(skip.recommendation, "skip");
+      assert.equal(skip.corrupted, true);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

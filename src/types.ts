@@ -831,11 +831,48 @@ export type SessionStats =
       levelUps: LevelUpEvent[];
       recentRuns: SessionZoneRun[];
       recentWhispers: WhisperEvent[];
+      deathProfile: SessionDeathProfile;
+      tradeSummary: SessionTradeSummary;
     }
   | {
       ok: false;
       error: string;
     };
+
+export interface ZoneDeathStat {
+  zone: string;
+  areaLevel: number | null;
+  category: ZoneCategory;
+  deaths: number;
+}
+
+export interface SessionDeathProfile {
+  totalDeaths: number;
+  deadliestZone: string | null;
+  highestDeathAreaLevel: number | null;
+  byZone: ZoneDeathStat[];
+  buildRiskHints: string[];
+}
+
+export interface ParsedTradeWhisper {
+  timestamp: string;
+  direction: "incoming" | "outgoing";
+  player: string;
+  item: string;
+  priceAmount: number | null;
+  priceCurrency: string | null;
+  league: string | null;
+  rawMessage: string;
+}
+
+export interface SessionTradeSummary {
+  totalTradeWhispers: number;
+  incomingCount: number;
+  outgoingCount: number;
+  incomingCurrencyTotals: Record<string, number>;
+  outgoingCurrencyTotals: Record<string, number>;
+  recentTrades: ParsedTradeWhisper[];
+}
 
 export interface LocalFilterFileInfo {
   fileName: string;
@@ -1004,3 +1041,157 @@ export interface CharacterListReport {
   oauthQueried: boolean;
   oauthError?: string;
 }
+
+export type RuneTier = "lesser" | "normal" | "greater" | "soul_core";
+export type RuneEffectKind =
+  | "fire_res"
+  | "cold_res"
+  | "lightning_res"
+  | "chaos_res"
+  | "life"
+  | "mana"
+  | "phys_dmg"
+  | "armour_ev_es"
+  | "all_res"
+  | "spirit"
+  | "other";
+
+export interface SocketedRuneInfo {
+  slot: string;
+  itemLabel: string;
+  runeName: string;
+  tier: RuneTier;
+  kind: RuneEffectKind;
+  estimatedValue: number | null;
+  corrupted: boolean;
+}
+
+export interface RuneRecommendation {
+  slot: string;
+  itemLabel: string;
+  action: "upgrade_tier" | "swap_element" | "add_socket_rune";
+  currentRune: string | null;
+  suggestedRune: string;
+  reason: string;
+  resDeltas: GearResistances;
+  otherGain?: string;
+}
+
+export type RuneOptimizationReport =
+  | {
+      ok: true;
+      characterName: string;
+      currentResistances: GearResistances;
+      projectedResistances: GearResistances;
+      socketedRunes: SocketedRuneInfo[];
+      recommendations: RuneRecommendation[];
+      notes: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export interface ResistancePlanParams {
+  totalBudget?: number;
+  priceCurrency?: string;
+  maxSlots?: number;
+  slots?: string[];
+  includeRuneSwaps?: boolean;
+  status?: TradeListingStatus;
+  league?: string;
+}
+
+export interface SlotPlanPick {
+  slot: string;
+  equippedLabel: string | null;
+  candidate: RankedUpgradeCandidate;
+  tradeUrl: string;
+  budgetAllocated: number;
+}
+
+export type ResistancePlanResult =
+  | {
+      ok: true;
+      characterName: string;
+      totalBudget: number;
+      priceCurrency: string;
+      beforeResistances: GearResistances;
+      afterRuneResistances: GearResistances;
+      projectedResistances: GearResistances;
+      runeRecommendations: RuneRecommendation[];
+      slotPicks: SlotPlanPick[];
+      estimatedTotalCost: number;
+      remainingDeficit: number;
+      warnings: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type InventoryTriageCategory = "upgrade" | "price_check" | "vendor";
+
+export interface InventoryTriageEntry {
+  index: number;
+  label: string;
+  rarity: string;
+  ilvl: number | null;
+  matchedSlot: string | null;
+  category: InventoryTriageCategory;
+  scoreDelta: number | null;
+  highlights: string[];
+  reason: string;
+  priceCheck?: TradeSearchResult | null;
+}
+
+export type InventoryTriageReport =
+  | {
+      ok: true;
+      characterName: string | null;
+      source: "ggg-inventory" | "raw-items";
+      totalScanned: number;
+      upgrades: InventoryTriageEntry[];
+      priceChecks: InventoryTriageEntry[];
+      vendor: InventoryTriageEntry[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export interface CraftActionEstimate {
+  action: string;
+  currencyName: string;
+  quantity: number;
+  unitExalted: number | null;
+  totalExalted: number | null;
+  totalChaos: number | null;
+  note: string;
+}
+
+export type CraftVsBuyReport =
+  | {
+      ok: true;
+      targetLabel: string;
+      slot: string | null;
+      ilvl: number | null;
+      corrupted: boolean;
+      league: string;
+      economySource: "live" | "cache" | "stale_cache" | "unavailable";
+      actions: CraftActionEstimate[];
+      totalEstimatedExalted: number | null;
+      totalEstimatedChaos: number | null;
+      tradeComparableMinPrice: {
+        amount: number;
+        currency: string;
+        tradeUrl: string;
+        totalMatches: number;
+      } | null;
+      recommendation: "craft" | "buy" | "skip";
+      reasons: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };

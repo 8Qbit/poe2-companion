@@ -10,7 +10,13 @@ import {
 } from "./apis.ts";
 import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
-import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
+import { estimateCraftVsBuy, formatCraftVsBuyMarkdown } from "./crafting.ts";
+import {
+  evaluateClipboardItem,
+  evaluateInventory,
+  formatInventoryTriageMarkdown,
+  formatItemEvaluationMarkdown,
+} from "./evaluator.ts";
 import { formatBuildHistoryMarkdown, readBuildHistory } from "./history.ts";
 import {
   discoverLocalBuilds,
@@ -19,6 +25,7 @@ import {
   readLocalClientLog,
   readWindowsClipboardItem,
 } from "./local-client.ts";
+import { formatRuneOptimizationMarkdown, optimizeRunes } from "./runes.ts";
 import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
   VALID_BUILD_SYNC_SOURCES,
@@ -37,7 +44,12 @@ import {
   searchTradeItems,
   searchTradeStats,
 } from "./trade.ts";
-import { findBuildUpgrades, formatUpgradeSearchMarkdown } from "./upgrades.ts";
+import {
+  findBuildUpgrades,
+  formatResistancePlanMarkdown,
+  formatUpgradeSearchMarkdown,
+  planResistanceFix,
+} from "./upgrades.ts";
 import type {
   BuildSyncSource,
   CompanionConfig,
@@ -160,8 +172,16 @@ Commands:
       Read and parse the current Windows clipboard item (Ctrl+C).
   evaluate [--price] [--slot <name>] [--json]
       Compare the Ctrl+C item against your equipped slot (+ optional Trade2 price check).
+  runes [--json]
+      Analyze socketed Runes & Soul Cores and suggest tier upgrades / element swaps (0 network calls).
+  plan-res [--budget <n>] [--currency <c>] [--slots <n>] [--no-runes] [--status ...] [--league <name>] [--json]
+      Combine Rune swaps with an optimal multi-slot Trade2 upgrade bundle inside one total budget.
+  triage [--price] [--json]
+      Batch triage GGG OAuth backpack inventory into upgrades, price-checks, and vendor items.
+  craft-check [--slot <slot>] [--no-trade] [--cache-only] [--league <name>] [--json]
+      Compare crafting currency cost (poe.ninja) against Trade2 replacement floor price.
   session [--json]
-      Analyze combat vs town/hideout time, maps/zones cleared, deaths, and level-ups.
+      Analyze combat vs town/hideout time, maps/zones, death profile, and trade whispers.
   filter [--json]
       Read-only inspection of active loot filter status and local .filter files.
   status [--json]
@@ -291,6 +311,81 @@ async function main(): Promise<void> {
     } else {
       console.log(formatItemEvaluationMarkdown(res));
       if (!res.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "runes") {
+    const active = await loadActiveBuildWithPassives(config);
+    const report = active
+      ? optimizeRunes(active.build, active.analysis)
+      : { ok: false as const, error: "No active build synced yet. Run `tools/poe2-state sync` first." };
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatRuneOptimizationMarkdown(report));
+      if (!report.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "plan-res") {
+    const rawStatus = typeof flags.status === "string" ? flags.status : "securable";
+    if (!isTradeStatus(rawStatus)) {
+      console.error(
+        `Invalid --status "${rawStatus}". Expected one of: ${Array.from(VALID_TRADE_STATUSES).join(", ")}.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const numFlag = (k: string): number | undefined => {
+      const v = flags[k];
+      if (typeof v !== "string") return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const res = await planResistanceFix(config, {
+      totalBudget: numFlag("budget") ?? 10,
+      priceCurrency: typeof flags.currency === "string" ? flags.currency : "exalted",
+      maxSlots: numFlag("slots") ?? 2,
+      includeRuneSwaps: !flags["no-runes"],
+      status: rawStatus,
+      league: typeof flags.league === "string" ? flags.league : undefined,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(formatResistancePlanMarkdown(res));
+      if (!res.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "triage") {
+    const report = await evaluateInventory(config, {
+      priceCheckTop: Boolean(flags.price),
+    });
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatInventoryTriageMarkdown(report));
+      if (!report.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "craft-check") {
+    const report = await estimateCraftVsBuy(config, {
+      slot: typeof flags.slot === "string" ? flags.slot : undefined,
+      compareTrade: !flags["no-trade"],
+      cacheOnly: Boolean(flags["cache-only"] || flags.offline),
+      league: typeof flags.league === "string" ? flags.league : undefined,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatCraftVsBuyMarkdown(report));
+      if (!report.ok) process.exitCode = 1;
     }
     return;
   }

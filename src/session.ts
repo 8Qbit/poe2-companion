@@ -10,14 +10,19 @@ import {
   RE_WHISPER,
   readClientLogRaw,
 } from "./local-client.ts";
+import { readActiveBuild } from "./sync.ts";
 import type {
   CompanionConfig,
   LevelUpEvent,
+  ParsedTradeWhisper,
   SessionCharacter,
+  SessionDeathProfile,
   SessionStats,
+  SessionTradeSummary,
   SessionZoneRun,
   WhisperEvent,
   ZoneCategory,
+  ZoneDeathStat,
 } from "./types.ts";
 
 const TOWN_NAMES = new Set([
@@ -72,6 +77,68 @@ export function classifyZone(
   return "combat";
 }
 
+function normalizeTradeCurrency(raw: string): string {
+  const lower = raw.trim().toLowerCase();
+  if (lower === "ex" || lower.startsWith("exalted")) return "exalted";
+  if (lower === "c" || lower.startsWith("chaos")) return "chaos";
+  if (lower === "div" || lower.startsWith("divine")) return "divine";
+  if (lower === "alch" || lower.startsWith("alchemy")) return "alchemy";
+  if (lower === "regal") return "regal";
+  return lower.replace(/\s+/g, " ");
+}
+
+/**
+ * Parse a standard PoE / PoE 2 trade whisper line into structured item/price metadata.
+ */
+export function parseTradeWhisper(wh: WhisperEvent): ParsedTradeWhisper | null {
+  const msg = wh.message.trim();
+  const direction: "incoming" | "outgoing" = wh.direction === "from" ? "incoming" : "outgoing";
+
+  const mItem = /would like to buy your (.+?) listed for ([\d.]+)\s+([a-zA-Z' -]+?)(?:\s+in\s+([^(\n]+))?(?:\s*\(|$)/i.exec(msg);
+  if (mItem?.[1] && mItem[2] && mItem[3]) {
+    return {
+      timestamp: wh.timestamp,
+      direction,
+      player: wh.player,
+      item: mItem[1].trim(),
+      priceAmount: Number.isFinite(Number(mItem[2])) ? Number(mItem[2]) : null,
+      priceCurrency: normalizeTradeCurrency(mItem[3]),
+      league: mItem[4]?.trim() || null,
+      rawMessage: msg,
+    };
+  }
+
+  const mBulk = /like to buy your (\d+)\s+(.+?) for my ([\d.]+)\s+([a-zA-Z' -]+?)(?:\s+in\s+([^(\n]+))?$/i.exec(msg);
+  if (mBulk?.[1] && mBulk[2] && mBulk[3] && mBulk[4]) {
+    return {
+      timestamp: wh.timestamp,
+      direction,
+      player: wh.player,
+      item: `${mBulk[1]} ${mBulk[2].trim()}`,
+      priceAmount: Number.isFinite(Number(mBulk[3])) ? Number(mBulk[3]) : null,
+      priceCurrency: normalizeTradeCurrency(mBulk[4]),
+      league: mBulk[5]?.trim() || null,
+      rawMessage: msg,
+    };
+  }
+
+  const mWtb = /^wtb\s+(.+?)(?:\s+(?:for\s+)?([\d.]+)\s*(ex|exalted|chaos|c|div|divine|alch))?$/i.exec(msg);
+  if (mWtb?.[1]) {
+    return {
+      timestamp: wh.timestamp,
+      direction,
+      player: wh.player,
+      item: mWtb[1].trim(),
+      priceAmount: mWtb[2] && Number.isFinite(Number(mWtb[2])) ? Number(mWtb[2]) : null,
+      priceCurrency: mWtb[3] ? normalizeTradeCurrency(mWtb[3]) : null,
+      league: null,
+      rawMessage: msg,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Pure session & map-run analyzer for PoE 2 LatestClient.txt / Client.txt text.
  */
@@ -84,6 +151,7 @@ export function analyzeClientLogSession(
   const characters = new Map<string, SessionCharacter>();
   const levelUps: LevelUpEvent[] = [];
   const whispers: WhisperEvent[] = [];
+  const parsedTrades: ParsedTradeWhisper[] = [];
 
   let activeCharacterName: string | null = null;
   let pendingGen: { areaLevel: number; areaCode: string } | null = null;
@@ -202,13 +270,16 @@ export function analyzeClientLogSession(
 
     const wh = RE_WHISPER.exec(msg);
     if (wh && wh[1] !== undefined && wh[2] !== undefined && wh[3] !== undefined) {
-      whispers.push({
+      const whisper: WhisperEvent = {
         timestamp,
         direction: wh[1].toLowerCase() === "to" ? "to" : "from",
         player: wh[2].trim(),
         message: wh[3],
-      });
+      };
+      whispers.push(whisper);
       if (whispers.length > 10) whispers.shift();
+      const parsedTrade = parseTradeWhisper(whisper);
+      if (parsedTrade) parsedTrades.push(parsedTrade);
     }
   }
 
@@ -255,6 +326,60 @@ export function analyzeClientLogSession(
       ? Math.round((townHideoutDurationSec / totalDurationSec) * 1000) / 10
       : 0;
 
+  // Aggregate death profile across zones.
+  const deathByZoneMap = new Map<string, ZoneDeathStat>();
+  let highestDeathAreaLevel: number | null = null;
+  for (const run of runs) {
+    if (run.deaths <= 0) continue;
+    const prev = deathByZoneMap.get(run.name);
+    if (prev) {
+      prev.deaths += run.deaths;
+      if (run.areaLevel !== null && (prev.areaLevel === null || run.areaLevel > prev.areaLevel)) {
+        prev.areaLevel = run.areaLevel;
+      }
+    } else {
+      deathByZoneMap.set(run.name, {
+        zone: run.name,
+        areaLevel: run.areaLevel,
+        category: run.category,
+        deaths: run.deaths,
+      });
+    }
+    if (run.areaLevel !== null && (highestDeathAreaLevel === null || run.areaLevel > highestDeathAreaLevel)) {
+      highestDeathAreaLevel = run.areaLevel;
+    }
+  }
+  const byZone = Array.from(deathByZoneMap.values()).sort((a, b) => b.deaths - a.deaths);
+  const deathProfile: SessionDeathProfile = {
+    totalDeaths,
+    deadliestZone: byZone[0]?.zone ?? null,
+    highestDeathAreaLevel,
+    byZone,
+    buildRiskHints: [],
+  };
+
+  // Aggregate trade whisper currency totals.
+  const incomingCurrencyTotals: Record<string, number> = {};
+  const outgoingCurrencyTotals: Record<string, number> = {};
+  let incomingCount = 0;
+  let outgoingCount = 0;
+  for (const t of parsedTrades) {
+    const bucket = t.direction === "incoming" ? incomingCurrencyTotals : outgoingCurrencyTotals;
+    if (t.direction === "incoming") incomingCount += 1;
+    else outgoingCount += 1;
+    if (t.priceAmount !== null && t.priceCurrency) {
+      bucket[t.priceCurrency] = Math.round(((bucket[t.priceCurrency] ?? 0) + t.priceAmount) * 100) / 100;
+    }
+  }
+  const tradeSummary: SessionTradeSummary = {
+    totalTradeWhispers: parsedTrades.length,
+    incomingCount,
+    outgoingCount,
+    incomingCurrencyTotals,
+    outgoingCurrencyTotals,
+    recentTrades: parsedTrades.slice(-10),
+  };
+
   return {
     activeCharacter: activeCharacterName ? (characters.get(activeCharacterName) ?? null) : null,
     sessionStartedAt,
@@ -273,11 +398,13 @@ export function analyzeClientLogSession(
     levelUps: levelUps.slice(-15),
     recentRuns: runs.slice(-15),
     recentWhispers: whispers,
+    deathProfile,
+    tradeSummary,
   };
 }
 
 export function readSessionStats(
-  config: Pick<CompanionConfig, "latestClientLog" | "clientLog" | "activeCharacterOverride">,
+  config: Pick<CompanionConfig, "latestClientLog" | "clientLog" | "activeCharacterOverride" | "activeBuildPath">,
 ): SessionStats {
   const raw = readClientLogRaw(config);
   if (!raw.ok) {
@@ -292,6 +419,36 @@ export function readSessionStats(
       level: null,
       deaths: 0,
     };
+  }
+  if (stats.totalDeaths > 0) {
+    try {
+      const active = readActiveBuild(config);
+      if (active) {
+        const rs = active.build.reportedStats;
+        const fire = rs?.FireResist ?? active.analysis.gearResistances.fire;
+        const cold = rs?.ColdResist ?? active.analysis.gearResistances.cold;
+        const light = rs?.LightningResist ?? active.analysis.gearResistances.lightning;
+        const chaos = rs?.ChaosResist ?? active.analysis.gearResistances.chaos;
+        const hasCI = (active.analysis.passives?.keystones ?? []).some((k) => k.name === "Chaos Inoculation");
+        const hints: string[] = [];
+        const lowEle: string[] = [];
+        if (fire < 75) lowEle.push(`Fire ${fire}%`);
+        if (cold < 75) lowEle.push(`Cold ${cold}%`);
+        if (light < 75) lowEle.push(`Lightning ${light}%`);
+        if (lowEle.length > 0) {
+          hints.push(`Uncapped resistances during deaths: ${lowEle.join(", ")}.`);
+        }
+        if (chaos <= 0 && !hasCI && (stats.deathProfile.highestDeathAreaLevel ?? 0) >= 45) {
+          hints.push(`Chaos Resistance is ${chaos}% in high-level zones (Lv ${stats.deathProfile.highestDeathAreaLevel}).`);
+        }
+        if (rs?.Life !== undefined && (stats.deathProfile.highestDeathAreaLevel ?? 0) >= 65 && rs.Life < 2200) {
+          hints.push(`Relatively low Life pool (${rs.Life}) for map tier Lv ${stats.deathProfile.highestDeathAreaLevel}.`);
+        }
+        stats.deathProfile.buildRiskHints = hints;
+      }
+    } catch {
+      // Non-fatal if active build cannot be read.
+    }
   }
   return { ok: true, sourceFile: raw.sourceFile, ...stats };
 }
@@ -337,7 +494,35 @@ export function formatSessionStatsMarkdown(stats: SessionStats): string {
     }
   }
 
-  if (stats.recentWhispers.length > 0) {
+  if (stats.deathProfile.totalDeaths > 0) {
+    lines.push("", "#### Death Profile");
+    lines.push(
+      `- Deadliest Zone: **${stats.deathProfile.deadliestZone ?? "unknown"}**${stats.deathProfile.highestDeathAreaLevel !== null ? ` | Highest Death Area Lv: **${stats.deathProfile.highestDeathAreaLevel}**` : ""}`,
+    );
+    for (const z of stats.deathProfile.byZone.slice(0, 5)) {
+      lines.push(`  - ${z.zone} (Lv ${z.areaLevel ?? "?"}, ${z.category}): **${z.deaths}** death(s)`);
+    }
+    for (const hint of stats.deathProfile.buildRiskHints) {
+      lines.push(`  - Risk Hint: ${hint}`);
+    }
+  }
+
+  if (stats.tradeSummary.totalTradeWhispers > 0) {
+    const fmtTotals = (totals: Record<string, number>): string =>
+      Object.entries(totals)
+        .map(([cur, amt]) => `${amt} ${cur}`)
+        .join(", ") || "none";
+    lines.push("", "#### Trade Whispers");
+    lines.push(
+      `- Total: **${stats.tradeSummary.totalTradeWhispers}** (incoming: ${stats.tradeSummary.incomingCount} [${fmtTotals(stats.tradeSummary.incomingCurrencyTotals)}] | outgoing: ${stats.tradeSummary.outgoingCount} [${fmtTotals(stats.tradeSummary.outgoingCurrencyTotals)}])`,
+    );
+    for (const t of stats.tradeSummary.recentTrades.slice(-5)) {
+      const price = t.priceAmount !== null && t.priceCurrency ? ` (${t.priceAmount} ${t.priceCurrency})` : "";
+      lines.push(`  - \`${t.timestamp}\` ${t.direction} **${t.player}**: ${t.item}${price}`);
+    }
+  }
+
+  if (stats.recentWhispers.length > 0 && stats.tradeSummary.totalTradeWhispers === 0) {
     lines.push("", "#### Recent Whispers");
     for (const wh of stats.recentWhispers.slice(-5)) {
       lines.push(`- \`${wh.timestamp}\` ${wh.direction} **${wh.player}**: ${wh.message}`);

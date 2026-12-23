@@ -1,5 +1,6 @@
 import { getItemAllMods, summarizeModLines } from "./character.ts";
 import { computeMetricDeltas, formatDeltaHighlights, formatMetricsLine } from "./evaluator.ts";
+import { optimizeRunes } from "./runes.ts";
 import { loadActiveBuildWithPassives } from "./sync.ts";
 import { resolveCategory, searchTradeItems } from "./trade.ts";
 import type {
@@ -7,8 +8,13 @@ import type {
   CharacterBuildModel,
   CharacterItem,
   CompanionConfig,
+  GearResistances,
   ItemStatSummary,
   RankedUpgradeCandidate,
+  ResistancePlanParams,
+  ResistancePlanResult,
+  RuneRecommendation,
+  SlotPlanPick,
   TradeListingItem,
   TradeSearchParams,
   TradeSearchResult,
@@ -187,6 +193,7 @@ export function deriveUpgradePlan(
   build: CharacterBuildModel,
   analysis: BuildAnalysis,
   params: UpgradeSearchParams = {},
+  effectiveResOverride?: GearResistances,
 ): DerivedUpgradePlan {
   const { targetSlot, equippedItem } = resolveTargetSlot(build, params.slot);
   const resolvedCategory = inferCategoryForSlot(targetSlot, equippedItem);
@@ -236,7 +243,7 @@ export function deriveUpgradePlan(
       appliedFilters.push("sort=pdps");
     }
   } else {
-    const effRes = getEffectiveResistances(build, analysis);
+    const effRes = effectiveResOverride ?? getEffectiveResistances(build, analysis);
     const missingEle = [
       { label: "fire resistance", val: effRes.fire },
       { label: "cold resistance", val: effRes.cold },
@@ -309,6 +316,7 @@ export function rankUpgradeListings(
   targetSlot: string,
   equippedItem: CharacterItem | null,
   focus: UpgradeFocus = "auto",
+  effectiveResOverride?: GearResistances,
 ): RankedUpgradeCandidate[] {
   const emptyStats: ItemStatSummary = {
     fireRes: 0,
@@ -325,7 +333,7 @@ export function rankUpgradeListings(
     spirit: 0,
   };
   const equippedStats = equippedItem ? summarizeModLines(getItemAllMods(equippedItem)) : emptyStats;
-  const effRes = getEffectiveResistances(build, analysis);
+  const effRes = effectiveResOverride ?? getEffectiveResistances(build, analysis);
   const keystones = new Set((analysis.passives?.keystones ?? []).map((k) => k.name));
   const hasCI = keystones.has("Chaos Inoculation");
   const hasIronReflexes = keystones.has("Iron Reflexes");
@@ -418,6 +426,7 @@ export function rankUpgradeListings(
 export async function findBuildUpgrades(
   config: CompanionConfig,
   params: UpgradeSearchParams = {},
+  effectiveResOverride?: GearResistances,
 ): Promise<UpgradeSearchResult> {
   const active = await loadActiveBuildWithPassives(config);
   if (!active) {
@@ -426,7 +435,7 @@ export async function findBuildUpgrades(
       error: "No active build synced yet. Run `sync_active_character` first.",
     };
   }
-  const plan = deriveUpgradePlan(active.build, active.analysis, params);
+  const plan = deriveUpgradePlan(active.build, active.analysis, params, effectiveResOverride);
   let res: TradeSearchResult = await searchTradeItems(config, plan.primaryParams);
   let relaxedFallback = false;
 
@@ -449,6 +458,7 @@ export async function findBuildUpgrades(
     plan.targetSlot,
     plan.equippedItem,
     plan.focus,
+    effectiveResOverride,
   ).slice(0, limit);
 
   const equippedLabel = plan.equippedItem
@@ -510,5 +520,269 @@ export function formatUpgradeSearchMarkdown(res: UpgradeSearchResult): string {
     }
   });
 
+  return lines.join("\n");
+}
+
+function elementalDeficit(res: GearResistances): number {
+  return Math.max(0, 75 - res.fire) + Math.max(0, 75 - res.cold) + Math.max(0, 75 - res.lightning);
+}
+
+function applyResDeltas(base: GearResistances, d: ItemStatSummary): GearResistances {
+  return {
+    fire: base.fire + d.fireRes,
+    cold: base.cold + d.coldRes,
+    lightning: base.lightning + d.lightningRes,
+    chaos: base.chaos + d.chaosRes,
+  };
+}
+
+/**
+ * Pure combinator choosing the best 1-3 slot upgrade bundle within totalBudget that minimizes resistance deficit.
+ */
+export function selectBestSlotCombination(
+  slotOptions: Array<{
+    slot: string;
+    equippedLabel: string | null;
+    tradeUrl: string;
+    budgetAllocated: number;
+    candidates: RankedUpgradeCandidate[];
+  }>,
+  baseResistances: GearResistances,
+  totalBudget: number,
+): { picks: SlotPlanPick[]; projectedResistances: GearResistances; estimatedTotalCost: number; remainingDeficit: number } {
+  let bestScore = -Infinity;
+  let bestPicks: SlotPlanPick[] = [];
+  let bestProj: GearResistances = { ...baseResistances };
+  let bestCost = 0;
+
+  const baseDeficit = elementalDeficit(baseResistances);
+  const maxCheck = slotOptions.length;
+
+  const evaluateCombo = (chosen: SlotPlanPick[]): void => {
+    const cost = chosen.reduce((sum, p) => sum + (p.candidate.listing.price?.amount ?? 0), 0);
+    if (totalBudget > 0 && cost > totalBudget) return;
+    let proj: GearResistances = { ...baseResistances };
+    let utility = 0;
+    for (const p of chosen) {
+      proj = applyResDeltas(proj, p.candidate.statDeltas);
+      utility += p.candidate.score;
+    }
+    const afterDeficit = elementalDeficit(proj);
+    const closed = baseDeficit - afterDeficit;
+    const capBonus = afterDeficit === 0 ? 60 : 0;
+    const score = closed * 4 + capBonus + utility * 0.25 - cost * 1.5;
+    if (score > bestScore) {
+      bestScore = score;
+      bestPicks = chosen;
+      bestProj = proj;
+      bestCost = Math.round(cost * 100) / 100;
+    }
+  };
+
+  // Baseline: keep current gear (never recommend swaps that worsen total deficit).
+  evaluateCombo([]);
+
+  // Single-slot options
+  for (const s of slotOptions) {
+    for (const c of s.candidates.slice(0, 4)) {
+      evaluateCombo([{
+        slot: s.slot,
+        equippedLabel: s.equippedLabel,
+        candidate: c,
+        tradeUrl: s.tradeUrl,
+        budgetAllocated: s.budgetAllocated,
+      }]);
+    }
+  }
+
+  // Two-slot combinations
+  for (let i = 0; i < maxCheck; i += 1) {
+    for (let j = i + 1; j < maxCheck; j += 1) {
+      const s1 = slotOptions[i];
+      const s2 = slotOptions[j];
+      if (!s1 || !s2) continue;
+      for (const c1 of s1.candidates.slice(0, 3)) {
+        for (const c2 of s2.candidates.slice(0, 3)) {
+          evaluateCombo([
+            { slot: s1.slot, equippedLabel: s1.equippedLabel, candidate: c1, tradeUrl: s1.tradeUrl, budgetAllocated: s1.budgetAllocated },
+            { slot: s2.slot, equippedLabel: s2.equippedLabel, candidate: c2, tradeUrl: s2.tradeUrl, budgetAllocated: s2.budgetAllocated },
+          ]);
+        }
+      }
+    }
+  }
+
+  return {
+    picks: bestPicks,
+    projectedResistances: bestProj,
+    estimatedTotalCost: bestCost,
+    remainingDeficit: elementalDeficit(bestProj),
+  };
+}
+
+/**
+ * Multi-slot resistance & budget planner combining zero-cost Rune swaps with optimal Trade2 upgrades.
+ */
+export async function planResistanceFix(
+  config: CompanionConfig,
+  params: ResistancePlanParams = {},
+): Promise<ResistancePlanResult> {
+  const active = await loadActiveBuildWithPassives(config);
+  if (!active) {
+    return {
+      ok: false,
+      error: "No active build synced yet. Run `sync_active_character` first.",
+    };
+  }
+
+  const totalBudget = Math.max(0, params.totalBudget ?? 10);
+  const priceCurrency = params.priceCurrency?.trim() || "exalted";
+  const maxSlots = Math.min(Math.max(1, Math.trunc(params.maxSlots ?? 2)), 3);
+  const includeRuneSwaps = params.includeRuneSwaps !== false;
+  const beforeResistances = getEffectiveResistances(active.build, active.analysis);
+
+  let runeRecommendations: RuneRecommendation[] = [];
+  let afterRuneResistances: GearResistances = { ...beforeResistances };
+  if (includeRuneSwaps) {
+    const runeReport = optimizeRunes(active.build, active.analysis);
+    if (runeReport.ok) {
+      runeRecommendations = runeReport.recommendations.filter(
+        (r) => r.resDeltas.fire !== 0 || r.resDeltas.cold !== 0 || r.resDeltas.lightning !== 0 || r.resDeltas.chaos !== 0,
+      );
+      afterRuneResistances = { ...runeReport.projectedResistances };
+    }
+  }
+
+  if (elementalDeficit(afterRuneResistances) === 0) {
+    return {
+      ok: true,
+      characterName: active.build.name,
+      totalBudget,
+      priceCurrency,
+      beforeResistances,
+      afterRuneResistances,
+      projectedResistances: afterRuneResistances,
+      runeRecommendations,
+      slotPicks: [],
+      estimatedTotalCost: 0,
+      remainingDeficit: 0,
+      warnings: [],
+    };
+  }
+
+  const candidateSlots: string[] =
+    params.slots && params.slots.length > 0
+      ? params.slots.slice(0, maxSlots)
+      : (() => {
+          const scored = ARMOUR_JEWELLERY_SLOTS.map((slot) => {
+            const it = active.build.equipment.find((e) => e.slot === slot) ?? null;
+            const score = it ? scoreItemDefense(summarizeModLines(getItemAllMods(it))) : -1000;
+            return { slot, score };
+          }).sort((a, b) => a.score - b.score);
+          return scored.slice(0, maxSlots).map((s) => s.slot);
+        })();
+
+  const perSlotBudget = totalBudget > 0 ? Math.max(1, Math.round((totalBudget / Math.max(1, candidateSlots.length)) * 10) / 10) : undefined;
+  const slotOptions: Array<{
+    slot: string;
+    equippedLabel: string | null;
+    tradeUrl: string;
+    budgetAllocated: number;
+    candidates: RankedUpgradeCandidate[];
+  }> = [];
+  const warnings: string[] = [];
+
+  for (const slot of candidateSlots) {
+    const res = await findBuildUpgrades(
+      config,
+      {
+        slot,
+        focus: "resistances",
+        maxPrice: perSlotBudget,
+        priceCurrency: priceCurrency === "any" ? undefined : priceCurrency,
+        status: params.status ?? "securable",
+        league: params.league,
+        limit: 4,
+      },
+      afterRuneResistances,
+    );
+    if (!res.ok) {
+      warnings.push(`${slot}: ${res.error}`);
+      continue;
+    }
+    if (res.candidates.length === 0) {
+      warnings.push(`${slot}: no affordable matches under ${perSlotBudget ?? "unlimited"} ${priceCurrency}.`);
+      continue;
+    }
+    slotOptions.push({
+      slot: res.targetSlot,
+      equippedLabel: res.equippedLabel,
+      tradeUrl: res.tradeUrl,
+      budgetAllocated: perSlotBudget ?? 0,
+      candidates: res.candidates,
+    });
+  }
+
+  const combo = selectBestSlotCombination(slotOptions, afterRuneResistances, totalBudget);
+  return {
+    ok: true,
+    characterName: active.build.name,
+    totalBudget,
+    priceCurrency,
+    beforeResistances,
+    afterRuneResistances,
+    projectedResistances: combo.projectedResistances,
+    runeRecommendations,
+    slotPicks: combo.picks,
+    estimatedTotalCost: combo.estimatedTotalCost,
+    remainingDeficit: combo.remainingDeficit,
+    warnings,
+  };
+}
+
+export function formatResistancePlanMarkdown(res: ResistancePlanResult): string {
+  if (!res.ok) {
+    return `### Multi-Slot Resistance Plan\n- ${res.error}`;
+  }
+  const fmt = (r: GearResistances): string => `F ${r.fire}% / C ${r.cold}% / L ${r.lightning}% / Ch ${r.chaos}%`;
+  const lines: string[] = [];
+  lines.push(`### Resistance & Budget Plan — ${res.characterName} (Budget: ${res.totalBudget} ${res.priceCurrency})`);
+  lines.push(`- Before: **${fmt(res.beforeResistances)}**`);
+  if (res.runeRecommendations.length > 0) {
+    lines.push(`- After Runes: **${fmt(res.afterRuneResistances)}**`);
+  }
+  lines.push(
+    `- Projected Final: **${fmt(res.projectedResistances)}** (est. cost **${res.estimatedTotalCost} ${res.priceCurrency}**, remaining ele deficit: **${res.remainingDeficit}%**)`,
+  );
+
+  if (res.runeRecommendations.length > 0) {
+    lines.push("", "#### Step 1 — Rune Adjustments");
+    for (const r of res.runeRecommendations) {
+      const swap = r.currentRune ? `\`${r.currentRune}\` -> \`${r.suggestedRune}\`` : `Socket \`${r.suggestedRune}\``;
+      lines.push(`- **${r.slot}**: ${swap} — ${r.reason}`);
+    }
+  }
+
+  if (res.slotPicks.length > 0) {
+    lines.push("", "#### Step 2 — Recommended Gear Upgrades");
+    res.slotPicks.forEach((p, idx) => {
+      const it = p.candidate.listing;
+      const price = it.price ? `${it.price.amount} ${it.price.currency}` : "unpriced";
+      const label = it.name ? `**${it.name}** (${it.baseType})` : `**${it.baseType}**`;
+      lines.push(`${idx + 1}. **${p.slot}**: ${label} — **${price}** (score **${p.candidate.score}**)`);
+      if (p.candidate.highlights.length > 0) {
+        lines.push(`   - Net Delta: ${p.candidate.highlights.slice(0, 6).join(" | ")}`);
+      }
+      lines.push(`   - Trade2: ${p.tradeUrl}`);
+      for (const w of p.candidate.warnings) lines.push(`   - Warning: ${w}`);
+    });
+  } else if (res.remainingDeficit === 0) {
+    lines.push("", "Elemental resistances reach 75% cap with Rune adjustments alone — **0 Trade2 purchases needed!**");
+  }
+
+  if (res.warnings.length > 0) {
+    lines.push("", "#### Notes");
+    for (const w of res.warnings) lines.push(`- ${w}`);
+  }
   return lines.join("\n");
 }

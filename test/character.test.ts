@@ -16,6 +16,7 @@ import {
   readBuildHistory,
   recordBuildHistory,
 } from "../src/history.ts";
+import { optimizeRunes } from "../src/runes.ts";
 import type { GggCharacterPayload, PassiveTreeIndex } from "../src/types.ts";
 
 test("normalizeGggCharacter and analyzeCharacterBuild compute gear totals and warnings", () => {
@@ -333,5 +334,42 @@ test("recordBuildHistory deduplicates identical snapshots and diffBuildHistory r
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("optimizeRunes recommends tier upgrades for uncapped elements, swaps from overcapped sockets, and upgrades weapon Lesser Iron Runes", () => {
+  const build = parseBuildXml(
+    `<PathOfBuilding2>
+      <Build className="Duelist" level="71">
+        <PlayerStat stat="FireResist" value="73"/>
+        <PlayerStat stat="ColdResist" value="55"/>
+        <PlayerStat stat="LightningResist" value="75"/>
+        <PlayerStat stat="LightningResistOverCap" value="18"/>
+        <PlayerStat stat="ChaosResist" value="0"/>
+      </Build>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: RARE\nFoe Bane\nAnvil Maul\nItem Level: 74\nImplicits: 0\nRune: Lesser Iron Rune</Item>
+        <Item id="2">Rarity: RARE\nFire Helm\nGoliath Greathelm\nItem Level: 70\nImplicits: 0\nRune: Lesser Desert Rune</Item>
+        <Item id="3">Rarity: RARE\nLight Boots\nReefsteel Greaves\nItem Level: 70\nImplicits: 0\nRune: Storm Rune</Item>
+        <ItemSet id="1">
+          <Slot itemId="1" name="Weapon 1"/>
+          <Slot itemId="2" name="Helmet"/>
+          <Slot itemId="3" name="Boots"/>
+        </ItemSet>
+      </Items>
+      <Tree activeSpec="1"><Spec nodes="1"/></Tree>
+    </PathOfBuilding2>`,
+    "RuneHero",
+  );
+  const analysis = analyzeCharacterBuild(build);
+  const report = optimizeRunes(build, analysis);
+  assert.equal(report.ok, true);
+  if (report.ok) {
+    assert.ok(report.recommendations.some((r) => r.slot === "Helmet" && r.suggestedRune === "Greater Desert Rune"));
+    assert.ok(report.recommendations.some((r) => r.slot === "Boots" && r.suggestedRune === "Greater Glacial Rune"));
+    assert.ok(report.recommendations.some((r) => r.slot === "Weapon 1" && r.suggestedRune === "Greater Iron Rune"));
+    assert.equal(report.projectedResistances.fire, 75);
+    assert.equal(report.projectedResistances.cold, 73);
+    assert.equal(report.projectedResistances.lightning, 75);
   }
 });
