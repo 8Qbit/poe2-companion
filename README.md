@@ -37,7 +37,10 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 |---|---|
 | `get_live_game_state` | Unified live snapshot: active character/zone/deaths/whispers from `LatestClient.txt`/`Client.txt`, loot filter, active Trade2 leagues, live `poe.ninja` economy & meta, and active build summary. Supports `cacheOnly: true` for guaranteed 0-network reads. |
 | `sync_active_character` | Syncs the active character natively from `ggg-oauth` (when configured), an optional local `.xml` export, or a build share code on the Windows clipboard. |
-| `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, embedded DPS/mana/overcap/attribute-margin stats, empty core slots, 0% weapon quality & gem anti-synergy warnings, equipped items, GGG OAuth `inventory` (when available), and skill groups with weapon-set tags. |
+| `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, embedded DPS/mana/overcap/attribute-margin stats, passive tree Keystones & Notables (when cached), empty core slots, 0% weapon quality & gem anti-synergy warnings, equipped items, GGG OAuth `inventory` (when available), and skill groups with weapon-set tags. |
+| `find_upgrades` | Build-aware Trade2 upgrade finder: reads `active-build.json` resistance/attribute caps & Keystones (`Chaos Inoculation`, `Iron Reflexes`), searches official Trade2 (with relaxed fallback), and ranks the **TOP 3** upgrades by net build utility. |
+| `get_build_history` | Reads timestamped character progression snapshots and the latest upgrade diff (Lv, passives, Life, DPS, resistances, changed slots, added/removed Keystones) from `.runtime/history/` (0 network calls). |
+| `list_characters` | Discovers characters across `active-build.json`, `Client.txt`, local XML builds, history, and optionally live GGG OAuth `GET /character/poe2`. |
 | `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters (skips broken pseudo stats like Movement Speed), equipment filters (`minDps`, `minPdps`, `minEdps`, `minArmour`, `minEvasion`, `minEs`, `minSpirit`, `minBlock`), `sort`, level/attribute caps, relative or fixed-currency price caps, item metrics (`pDPS`/`DPS`/`APS`/`AR`/`EV`/`ES`/`Block`/`Spirit`), and a clickable Trade2 URL. |
 | `search_trade_stats` | Searches cached official Trade2 stat filter definitions (`/api/trade2/data/stats`). |
 | `lookup_currency_price` | Looks up current `poe.ninja` exchange prices (Exalted / Chaos / Divine) for any specific currency, orb, or fragment from the local economy cache (supports `cacheOnly: true`). |
@@ -56,7 +59,8 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 | `poe2://active-build` | `text/markdown` | Native Markdown build analysis read straight from `.runtime/active-build.json`. |
 | `poe2://active-build.json` | `application/json` | Full structured character model & analysis JSON from `.runtime/active-build.json`. |
 | `poe2://status` | `application/json` | Provider readiness plus local disk cache inventory (entry keys, ages, and byte sizes). |
-| `poe2://session-stats` | `application/json` | Local zone/map session telemetry (combat vs town/hideout %, durations, deaths, level-ups, whispers — 0 network calls). |
+| `poe2://session-stats` | `application/json` | Local zone/map session telemetry parsed from `LatestClient.txt`/`Client.txt` (combat vs town/hideout %, durations, deaths, level-ups, whispers — 0 network calls). |
+| `poe2://build-history` | `application/json` | Timestamped character progression snapshots and latest upgrade diff from `.runtime/history/` (0 network calls). |
 
 ### MCP Prompts (Universal Shortcuts)
 | Prompt | Arguments | What it guides the AI to do |
@@ -70,12 +74,14 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 | File / Cache Key | TTL | Purpose |
 |---|---|---|
 | `.runtime/active-build.json` | Persistent until next sync | Parsed character model + resistance/stat totals, empty slots, and warnings. |
+| `.runtime/history/<char>.json` | Persistent (last 30 snapshots) | Deduplicated timestamped build progression history & upgrade diffs. |
 | `.runtime/live-state.json` | Updated on snapshot/watch | Latest unified live snapshot JSON. |
 | `.runtime/cache/economy_<league>.json` | 5 min (stale served if offline/`cacheOnly`) | `poe.ninja` live currency exchange rates. |
 | `.runtime/cache/poeninja_build_index_state.json` | 15 min | `poe.ninja` ladder class distribution. |
 | `.runtime/cache/trade2_leagues.json` | 30 min | Official `/api/trade2/data/leagues` list. |
 | `.runtime/cache/wiki_*.json` | 1 hour | `poe2wiki.net` search results, extracts, and `{{Item}}` infobox revisions. |
 | `.runtime/cache/trade2_stats.json` | 24 hours | Official `/api/trade2/data/stats` stat definitions. |
+| `.runtime/cache/poe2_passive_tree_index.json` | 7 days | Compact (~200 KB) Keystone/Notable lookup index built from GGG's official `poe2-skilltree-export`. |
 
 ## CLI Usage
 ```bash
@@ -83,8 +89,16 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 ./tools/poe2-state snapshot --sync
 ./tools/poe2-state snapshot --cache-only
 
-# Analyze active character build (gear resistances, gaps, skills)
+# Analyze active character build (gear resistances, Keystones/Notables, gaps, skills)
 ./tools/poe2-state analyze
+
+# Smart build-aware upgrade finder (ranks TOP 3 Trade2 listings by net build utility)
+./tools/poe2-state upgrades --slot Boots --max-price 5 --limit 3
+./tools/poe2-state upgrades --focus dps --limit 3
+
+# View build progression history & discovered characters
+./tools/poe2-state history
+./tools/poe2-state characters --oauth
 
 # Search official PoE 2 Trade2 for upgrades (supports DPS/Armour/sort & relative pricing)
 ./tools/poe2-state trade --category boots --stat "fire resistance:15" --max-level 8 --max-price 5 --currency exalted --limit 3
@@ -119,14 +133,19 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 src/
   types.ts         # Shared TypeScript interfaces & discriminated unions
   config.ts        # .env loader & portable path resolution
+  http-cache.ts    # Fetch timeout, rate-limit policy/state guard, atomic JSON & disk cache
+  ggg-oauth.ts     # GGG OAuth 2.1 + PKCE, token refresh, profile, character & character list APIs
   local-client.ts  # Client.txt tail parser, game config reader, Windows clipboard parser
-  character.ts     # Native GGG JSON / XML / share-code parser & build gap analyzer
-  evaluator.ts     # Ctrl+C item evaluator vs equipped build slot (+ optional Trade2 price check)
+  character.ts     # Native GGG JSON / XML / share-code parser, weapon/armour metrics & build analyzer
+  passives.ts      # Compact PoE 2 passive tree Keystone/Notable index (GGG official export)
+  history.ts       # Deduplicated .runtime/history/ snapshots & upgrade diffs
+  evaluator.ts     # Ctrl+C item evaluator (mods + weapon DPS/defence metrics + optional price check)
+  upgrades.ts      # Build-aware Trade2 upgrade planner & net-utility ranker
   session.ts       # Map/zone session tracker (durations, hideout %, deaths, level-ups)
-  apis.ts          # Trade2 leagues, poe.ninja economy/meta, Wiki, GGG OAuth 2.1 + PKCE
+  apis.ts          # Trade2 leagues, poe.ninja economy/meta, currency lookup & Wiki client
   trade.ts         # Official PoE 2 Trade2 stat resolver, search & fetch client
-  sync.ts          # Build sync orchestration (ggg-oauth > local-xml, clipboard) & snapshots
-  cli.ts           # Standalone CLI (snapshot, sync, analyze, trade, currency, evaluate, session, filter, wiki, watch, auth)
+  sync.ts          # Build sync orchestration (ggg-oauth > local-xml, clipboard), char list & snapshots
+  cli.ts           # Standalone CLI (snapshot, sync, analyze, upgrades, history, characters, trade, ...)
   mcp-server.ts    # Universal zero-dependency stdio MCP server (poe2_companion)
 dist/              # Compiled JS output & declarations (gitignored, built via `npm run build`)
 test/              # Node built-in test runner suite (TypeScript)

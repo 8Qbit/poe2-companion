@@ -166,3 +166,74 @@ test("inspectLootFilter detects online-synced active filter and warns on stale l
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("evaluateClipboardItem computes weapon DPS deltas and shield armour/block metrics", async () => {
+  const tmpRuntime = fs.mkdtempSync(path.join(os.tmpdir(), "poe2-eval-wpn-"));
+  try {
+    const cfg = loadConfig(tmpRuntime);
+    const build: CharacterBuildModel = {
+      source: "clipboard",
+      name: "WeaponHero",
+      className: "Duelist",
+      ascendancy: "Master at Arms",
+      level: 70,
+      league: null,
+      fetchedAt: new Date().toISOString(),
+      equipment: [
+        {
+          slot: "Weapon 1",
+          name: "Old Maul",
+          baseType: "Stone Maul",
+          rarity: "RARE",
+          ilvl: 60,
+          quality: 10,
+          levelReq: 58,
+          enchantMods: [],
+          runeMods: [],
+          implicitMods: [],
+          explicitMods: [],
+          craftedMods: [],
+          fracturedMods: [],
+          corrupted: false,
+          metrics: { pdps: 200, dps: 200, aps: 1.0 },
+        },
+      ],
+      skillGroups: [],
+      passiveNodeIds: [],
+      passiveCount: 0,
+    };
+    fs.mkdirSync(cfg.runtimeDir, { recursive: true });
+    fs.writeFileSync(
+      cfg.activeBuildPath,
+      JSON.stringify({
+        build,
+        analysis: analyzeCharacterBuild(build),
+        sourceRef: "test",
+        syncedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+
+    const candMace = [
+      "Item Class: Two Hand Maces",
+      "Rarity: Rare",
+      "New Maul",
+      "Anvil Maul",
+      "--------",
+      "Physical Damage: 200-300 (augmented)",
+      "Attacks per Second: 1.20",
+      "--------",
+      "+2 to Level of all Melee Skills",
+    ].join("\n");
+    const res = await evaluateClipboardItem(cfg, { rawText: candMace, checkPrice: false });
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.candidateMetrics?.pdps, 300);
+      assert.equal(res.metricDeltas?.pdps, 100);
+      assert.equal(res.metricDeltas?.dps, 100);
+      assert.match(res.verdict, /weapon DPS upgrade/i);
+    }
+  } finally {
+    fs.rmSync(tmpRuntime, { recursive: true, force: true });
+  }
+});

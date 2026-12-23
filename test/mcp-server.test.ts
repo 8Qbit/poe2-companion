@@ -120,6 +120,21 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
             arguments: { query: "greater jeweller", cacheOnly: true, format: "json" },
           },
         },
+        {
+          jsonrpc: "2.0",
+          id: 13,
+          method: "resources/read",
+          params: { uri: "poe2://build-history" },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 14,
+          method: "tools/call",
+          params: {
+            name: "list_characters",
+            arguments: { includeGggOAuth: false, format: "json" },
+          },
+        },
       ],
       {
         POE2_RUNTIME_DIR: tmpRuntime,
@@ -130,9 +145,11 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
       },
     );
 
-    assert.equal(responses.length, 12);
+    assert.equal(responses.length, 14);
 
     const init = responses.find((r) => r.id === 1);
+    const serverInfo = init?.result?.serverInfo as { version?: string } | undefined;
+    assert.equal(serverInfo?.version, "0.4.0");
     const caps = init?.result?.capabilities as Record<string, unknown> | undefined;
     assert.ok(caps?.tools);
     assert.ok(caps?.resources);
@@ -140,8 +157,11 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
 
     const toolList = responses.find((r) => r.id === 8);
     const tools = toolList?.result?.tools as Array<{ name: string }> | undefined;
-    assert.equal(tools?.length, 13);
+    assert.equal(tools?.length, 16);
     assert.ok(tools?.some((t) => t.name === "lookup_currency_price"));
+    assert.ok(tools?.some((t) => t.name === "find_upgrades"));
+    assert.ok(tools?.some((t) => t.name === "get_build_history"));
+    assert.ok(tools?.some((t) => t.name === "list_characters"));
 
     const currCall = responses.find((r) => r.id === 12);
     const currText = (currCall?.result?.content as Array<{ text: string }> | undefined)?.[0]?.text ?? "{}";
@@ -177,8 +197,17 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
         "poe2://active-build.json",
         "poe2://status",
         "poe2://session-stats",
+        "poe2://build-history",
       ],
     );
+
+    const histRes = responses.find((r) => r.id === 13);
+    const histContents = histRes?.result?.contents as Array<{ text: string }> | undefined;
+    assert.equal((JSON.parse(histContents?.[0]?.text ?? "{}") as { ok?: boolean }).ok, false);
+
+    const charsCall = responses.find((r) => r.id === 14);
+    const charsText = (charsCall?.result?.content as Array<{ text: string }> | undefined)?.[0]?.text ?? "{}";
+    assert.equal((JSON.parse(charsText) as { ok?: boolean }).ok, true);
 
     const liveState = responses.find((r) => r.id === 3);
     const liveContents = liveState?.result?.contents as Array<{ text: string }> | undefined;

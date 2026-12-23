@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { analyzeCharacterBuild } from "../src/character.ts";
+import {
+  buildTradeSearchPayload,
+  matchTradeStats,
+  normalizeTradeMods,
+  resolveCategory,
+} from "../src/trade.ts";
+import type {
+  CharacterBuildModel,
+  PassiveTreeIndex,
+  TradeListingItem,
+  TradeStatEntry,
+} from "../src/types.ts";
+import { deriveUpgradePlan, rankUpgradeListings } from "../src/upgrades.ts";
+
+test("trade helpers resolve category aliases, rank stats, normalize PoE 2 mod objects, and build payloads", () => {
+  assert.equal(resolveCategory("boots"), "armour.boots");
+  assert.equal(resolveCategory("Body Armour"), "armour.chest");
+  assert.equal(resolveCategory("weapon.wand"), "weapon.wand");
+  assert.equal(resolveCategory("nonexistent_slot"), null);
+
+  const sampleStats: TradeStatEntry[] = [
+    { id: "explicit.stat_2653955271", text: "Damage Penetrates #% Fire Resistance", type: "explicit" },
+    { id: "explicit.stat_3372524247", text: "#% to Fire Resistance", type: "explicit" },
+    { id: "pseudo.pseudo_total_fire_resistance", text: "+#% total to Fire Resistance", type: "pseudo" },
+    { id: "explicit.stat_4095671657", text: "#% to Maximum Fire Resistance", type: "explicit" },
+  ];
+  const ranked = matchTradeStats(sampleStats, "fire resistance", 3);
+  assert.equal(ranked[0]?.id, "pseudo.pseudo_total_fire_resistance");
+  assert.equal(ranked[1]?.id, "explicit.stat_3372524247");
+
+  assert.deepEqual(
+    normalizeTradeMods([
+      { description: "+20% to [Resistances|Fire Resistance]" },
+      { description: "+30 to [Evasion] Rating" },
+      "10% increased Movement Speed",
+    ]),
+    ["+20% to Fire Resistance", "+30 to Evasion Rating", "10% increased Movement Speed"],
+  );
+
+  const payload = buildTradeSearchPayload(
+    { maxLevel: 8, maxPrice: 5, priceCurrency: "exalted", status: "securable" },
+    "armour.boots",
+    [{ input: "fire resistance", id: "pseudo.pseudo_total_fire_resistance", text: "+#% total to Fire Resistance", min: 15 }],
+  );
+  assert.deepEqual(payload, {
+    query: {
+      status: { option: "securable" },
+      stats: [
+        {
+          type: "and",
+          filters: [
+            { id: "pseudo.pseudo_total_fire_resistance", value: { min: 15 }, disabled: false },
+          ],
+        },
+      ],
+      filters: {
+        type_filters: { filters: { category: { option: "armour.boots" } } },
+        req_filters: { filters: { lvl: { max: 8 } } },
+        trade_filters: { filters: { price: { max: 5, option: "exalted" } } },
+      },
+    },
+    sort: { price: "asc" },
+  });
+
+  const uniquePayload = buildTradeSearchPayload(
+    { name: "Dusk Vigil", status: "securable" },
+    "weapon.staff",
+    [],
+  );
+  assert.deepEqual(uniquePayload, {
+    query: {
+      status: { option: "securable" },
+      name: "Dusk Vigil",
+      filters: {
+        type_filters: { filters: { category: { option: "weapon.staff" } } },
+      },
+    },
+    sort: { price: "asc" },
+  });
+});
+
+test("matchTradeStats skips broken pseudo and negative movement speed and buildTradeSearchPayload supports equipment_filters, sort, and relative currency", () => {
+  const stats: TradeStatEntry[] = [
+    { id: "pseudo.pseudo_increased_movement_speed", text: "#% increased Movement Speed", type: "pseudo" },
+    { id: "explicit.stat_2146799605", text: "#% less Movement Speed", type: "explicit" },
+    { id: "explicit.stat_2250533757", text: "#% increased Movement Speed", type: "explicit" },
+  ];
+  const ranked = matchTradeStats(stats, "movement speed", 2);
+  assert.equal(ranked[0]?.id, "explicit.stat_2250533757");
+
+  const payload = buildTradeSearchPayload(
+    {
+      minPdps: 250,
+      minArmour: 150,
+      maxPrice: 10,
+      priceCurrency: "any",
+      sort: "pdps",
+      status: "securable",
+    },
+    "weapon.twomace",
+    [],
+  );
+  assert.deepEqual(payload, {
+    query: {
+      status: { option: "securable" },
+      filters: {
+        type_filters: { filters: { category: { option: "weapon.twomace" } } },
+        equipment_filters: { filters: { pdps: { min: 250 }, ar: { min: 150 } } },
+        trade_filters: { filters: { price: { max: 10 } } },
+      },
+    },
+    sort: { pdps: "desc" },
+  });
+});
+
+test("deriveUpgradePlan and rankUpgradeListings prioritize uncapped resistances, honor keystones, and flag attribute drops", () => {
+  const build: CharacterBuildModel = {
+    source: "clipboard",
+    name: "JaxterTest",
+    className: "Duelist",
+    ascendancy: "Master at Arms",
+    level: 71,
+    league: "Conquerors of Wraeclast",
+    fetchedAt: new Date().toISOString(),
+    equipment: [
+      {
+        slot: "Boots",
+        name: "Old Greaves",
+        baseType: "Iron Greaves",
+        rarity: "RARE",
+        ilvl: 50,
+        quality: 0,
+        levelReq: 45,
+        enchantMods: [],
+        runeMods: [],
+        implicitMods: [],
+        explicitMods: ["20% increased Movement Speed", "+15 to Dexterity"],
+        craftedMods: [],
+        fracturedMods: [],
+        corrupted: false,
+        metrics: { armour: 100 },
+      },
+    ],
+    skillGroups: [],
+    passiveNodeIds: [10],
+    passiveCount: 1,
+    reportedStats: {
+      Life: 2000,
+      EnergyShield: 0,
+      FireResist: 73,
+      ColdResist: 50,
+      LightningResist: 75,
+      ChaosResist: 0,
+      Str: 170,
+      ReqStr: 100,
+      Dex: 95,
+      ReqDex: 88,
+      Int: 60,
+      ReqInt: 15,
+    },
+  };
+  const passiveIndex: PassiveTreeIndex = {
+    nodes: {
+      "10": { name: "Iron Reflexes", kind: "keystone", stats: ["Converts all Evasion Rating to Armour"] },
+    },
+  };
+  const analysis = analyzeCharacterBuild(build, passiveIndex);
+  const plan = deriveUpgradePlan(build, analysis, { slot: "boots", maxPrice: 5, priceCurrency: "chaos" });
+  assert.equal(plan.targetSlot, "Boots");
+  assert.equal(plan.resolvedCategory, "armour.boots");
+  assert.equal(plan.appliedCaps.maxLevel, 71);
+  // Dex cap subtracts the 15 Dex from Old Greaves!
+  assert.equal(plan.appliedCaps.maxDex, 80);
+  assert.ok(plan.appliedFilters.some((f) => /cold resistance/i.test(f)));
+  assert.ok(plan.appliedFilters.some((f) => /Movement Speed >= 20%/i.test(f)));
+
+  const listings: TradeListingItem[] = [
+    {
+      id: "l1",
+      name: "Risky Step",
+      baseType: "Steel Greaves",
+      rarity: "RARE",
+      ilvl: 65,
+      levelReq: 60,
+      price: { amount: 2, currency: "chaos" },
+      goldFee: 500,
+      seller: "A",
+      indexed: null,
+      implicits: [],
+      explicits: ["25% increased Movement Speed", "+30% to Cold Resistance"],
+      enchants: [],
+      runes: [],
+      corrupted: false,
+      metrics: { armour: 150 },
+    },
+    {
+      id: "l2",
+      name: "Great Step",
+      baseType: "Evade Greaves",
+      rarity: "RARE",
+      ilvl: 68,
+      levelReq: 62,
+      price: { amount: 3, currency: "chaos" },
+      goldFee: 500,
+      seller: "B",
+      indexed: null,
+      implicits: [],
+      explicits: ["25% increased Movement Speed", "+35% to Cold Resistance", "+80 to maximum Life", "+10 to Dexterity"],
+      enchants: [],
+      runes: [],
+      corrupted: false,
+      metrics: { evasion: 220 },
+    },
+  ];
+  const ranked = rankUpgradeListings(listings, build, analysis, "Boots", build.equipment[0]!, "auto");
+  assert.equal(ranked[0]?.listing.name, "Great Step");
+  assert.equal(ranked[0]?.warnings.length, 0);
+  assert.ok(ranked[1]?.warnings.some((w) => /Drops Dex to 80\/88/.test(w)));
+});

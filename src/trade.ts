@@ -4,7 +4,7 @@ import {
   fetchJsonCached,
   fetchWithTimeout,
   recordRateLimit,
-} from "./apis.ts";
+} from "./http-cache.ts";
 import { FRAME_TO_RARITY } from "./character.ts";
 import type {
   CompanionConfig,
@@ -246,9 +246,9 @@ export function matchTradeStats(
     } else if (entry.type === "explicit") {
       score += 20;
     }
-    // Penalize indirect stats like "Penetrates", "Presence", "Maximum ... Resistance" unless asked.
-    if (/penetrat|presence|enemies|reduced|against|nearby|allies|minions/.test(textLower)) {
-      if (!tokens.some((t) => textLower.includes(t) && /penetrat|presence|enemies|reduced|minion|allies/.test(t))) {
+    // Penalize indirect or negative stats like "Penetrates", "Presence", "less", "Monster", "Maximum ... Resistance" unless asked.
+    if (/penetrat|presence|enemies|reduced|\bless\b|monster|against|nearby|allies|minions/.test(textLower)) {
+      if (!tokens.some((t) => textLower.includes(t) && /penetrat|presence|enemies|reduced|less|monster|minion|allies/.test(t))) {
         score -= 40;
       }
     }

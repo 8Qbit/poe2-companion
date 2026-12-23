@@ -3,6 +3,7 @@ export interface CompanionConfig {
   runtimeDir: string;
   cacheDir: string;
   charactersDir: string;
+  historyDir: string;
   oauthTokenPath: string;
   liveStatePath: string;
   syncStatePath: string;
@@ -132,6 +133,7 @@ export interface ParsedClipboardItem {
   explicits: string[];
   corrupted: boolean;
   unidentified: boolean;
+  metrics?: TradeItemMetrics;
   sections: string[][];
   raw: string;
 }
@@ -530,6 +532,7 @@ export interface CharacterItem {
   craftedMods: string[];
   fracturedMods: string[];
   corrupted: boolean;
+  metrics?: TradeItemMetrics;
 }
 
 export interface CharacterGem {
@@ -591,6 +594,36 @@ export interface SlotHighlight {
   keyMods: string[];
 }
 
+export type PassiveNodeKind = "keystone" | "notable" | "ascendancy";
+
+export interface PassiveTreeNodeInfo {
+  name: string;
+  kind: PassiveNodeKind;
+  ascendancy?: string;
+  stats: string[];
+}
+
+export interface PassiveTreeIndex {
+  treeVersion?: string;
+  nodes: Record<string, PassiveTreeNodeInfo>;
+}
+
+export interface ResolvedPassiveNode {
+  id: number;
+  name: string;
+  kind: PassiveNodeKind;
+  ascendancy?: string;
+  stats: string[];
+}
+
+export interface ResolvedPassiveSummary {
+  totalNodes: number;
+  matchedCount: number;
+  keystones: ResolvedPassiveNode[];
+  ascendancyNotables: ResolvedPassiveNode[];
+  notables: ResolvedPassiveNode[];
+}
+
 export interface BuildAnalysis {
   gearResistances: GearResistances;
   gearTotals: GearTotals;
@@ -598,6 +631,7 @@ export interface BuildAnalysis {
   slotHighlights: SlotHighlight[];
   warnings: string[];
   notes: string[];
+  passives?: ResolvedPassiveSummary;
 }
 
 export interface StoredActiveBuild {
@@ -848,6 +882,9 @@ export type ItemEvaluationResult =
       candidateStats: ItemStatSummary;
       equippedStats: ItemStatSummary | null;
       deltas: ItemStatSummary | null;
+      candidateMetrics?: TradeItemMetrics | null;
+      equippedMetrics?: TradeItemMetrics | null;
+      metricDeltas?: TradeItemMetrics | null;
       verdict: string;
       highlights: string[];
       priceCheck: TradeSearchResult | null;
@@ -856,3 +893,114 @@ export type ItemEvaluationResult =
       ok: false;
       error: string;
     };
+
+export interface BuildHistorySlotEntry {
+  label: string;
+  rarity: string;
+  ilvl: number | null;
+}
+
+export interface BuildHistoryEntry {
+  syncedAt: string;
+  provider: BuildProviderName;
+  name: string;
+  className: string;
+  ascendancy: string | null;
+  level: number;
+  league: string | null;
+  passiveCount: number;
+  keystones: string[];
+  gearResistances: GearResistances;
+  gearTotals: GearTotals;
+  reportedStats?: Record<string, number>;
+  equipmentSummary: Record<string, BuildHistorySlotEntry>;
+}
+
+export interface BuildHistoryDiff {
+  fromSyncedAt: string;
+  toSyncedAt: string;
+  levelDelta: number;
+  passiveDelta: number;
+  gearResDeltas: GearResistances;
+  statDeltas: Record<string, number>;
+  changedSlots: Array<{ slot: string; before: string | null; after: string | null }>;
+  addedKeystones: string[];
+  removedKeystones: string[];
+}
+
+export type BuildHistoryReport =
+  | {
+      ok: true;
+      characterName: string;
+      entries: BuildHistoryEntry[];
+      latestDiff: BuildHistoryDiff | null;
+    }
+  | {
+      ok: false;
+      characterName: string | null;
+      error: string;
+    };
+
+export type UpgradeFocus = "auto" | "resistances" | "life" | "es" | "dps";
+
+export interface UpgradeSearchParams {
+  slot?: string;
+  maxPrice?: number;
+  priceCurrency?: string;
+  focus?: UpgradeFocus;
+  status?: TradeListingStatus;
+  limit?: number;
+  league?: string;
+}
+
+export interface RankedUpgradeCandidate {
+  listing: TradeListingItem;
+  score: number;
+  statDeltas: ItemStatSummary;
+  metricDeltas: TradeItemMetrics | null;
+  highlights: string[];
+  warnings: string[];
+}
+
+export type UpgradeSearchResult =
+  | {
+      ok: true;
+      characterName: string;
+      targetSlot: string;
+      resolvedCategory: string;
+      equippedLabel: string | null;
+      focus: UpgradeFocus;
+      appliedCaps: {
+        maxLevel: number;
+        maxStr?: number;
+        maxDex?: number;
+        maxInt?: number;
+      };
+      appliedFilters: string[];
+      relaxedFallback: boolean;
+      totalMatches: number;
+      tradeUrl: string;
+      candidates: RankedUpgradeCandidate[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export interface DiscoveredCharacter {
+  name: string;
+  className: string | null;
+  level: number | null;
+  league: string | null;
+  sources: string[];
+  active: boolean;
+}
+
+export interface CharacterListReport {
+  ok: true;
+  league: string;
+  activeCharacter: string | null;
+  characters: DiscoveredCharacter[];
+  oauthQueried: boolean;
+  oauthError?: string;
+}

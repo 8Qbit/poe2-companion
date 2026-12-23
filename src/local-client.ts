@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { parseItemMetricsFromLines } from "./character.ts";
 import type {
   ClientLogResult,
   ClipboardReadResult,
@@ -638,6 +639,7 @@ export function parseClipboardItemText(text: string): ParsedClipboardResult {
   }
 
   const modSections: string[][] = [];
+  const propertyLines: string[] = [];
   for (let i = 1; i < sections.length; i += 1) {
     const lines = sections[i];
     if (!lines || lines.length === 0) continue;
@@ -678,6 +680,7 @@ export function parseClipboardItemText(text: string): ParsedClipboardResult {
       for (const l of lines) {
         const m = /^Quality:\s*\+?(\d+)%/i.exec(l);
         if (m && m[1] !== undefined) quality = Number(m[1]);
+        propertyLines.push(l);
       }
       continue;
     }
@@ -698,10 +701,13 @@ export function parseClipboardItemText(text: string): ParsedClipboardResult {
       lines.every((l) => /^[A-Za-z ]+:\s*[\d.+\-%() /]+/.test(l)) &&
       !lines.some((l) => /\(implicit\)|\(enchant\)|\(rune\)|\(crafted\)/.test(l));
     if (looksLikeStatsBlock) {
+      propertyLines.push(...lines);
       continue;
     }
     modSections.push(lines);
   }
+
+  const metrics = parseItemMetricsFromLines(propertyLines);
 
   for (const sec of modSections) {
     for (const line of sec) {
@@ -734,6 +740,7 @@ export function parseClipboardItemText(text: string): ParsedClipboardResult {
     explicits,
     corrupted,
     unidentified,
+    ...(metrics ? { metrics } : {}),
     sections,
     raw: cleaned,
   };

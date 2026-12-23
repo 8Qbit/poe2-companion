@@ -11,6 +11,7 @@ import {
 import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
 import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
+import { formatBuildHistoryMarkdown, readBuildHistory } from "./history.ts";
 import {
   discoverLocalBuilds,
   formatLootFilterMarkdown,
@@ -22,9 +23,11 @@ import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
   VALID_BUILD_SYNC_SOURCES,
   buildUnifiedSnapshot,
+  formatCharacterListMarkdown,
   formatSnapshotMarkdown,
   getProvidersStatus,
-  readActiveBuild,
+  listAvailableCharacters,
+  loadActiveBuildWithPassives,
   syncCharacter,
 } from "./sync.ts";
 import {
@@ -34,6 +37,7 @@ import {
   searchTradeItems,
   searchTradeStats,
 } from "./trade.ts";
+import { findBuildUpgrades, formatUpgradeSearchMarkdown } from "./upgrades.ts";
 import type {
   BuildSyncSource,
   CompanionConfig,
@@ -41,7 +45,20 @@ import type {
   TradeListingStatus,
   TradeSortField,
   TradeStatFilterInput,
+  UpgradeFocus,
 } from "./types.ts";
+
+const VALID_UPGRADE_FOCUS: ReadonlySet<UpgradeFocus> = new Set([
+  "auto",
+  "resistances",
+  "life",
+  "es",
+  "dps",
+]);
+
+function isUpgradeFocus(value: string): value is UpgradeFocus {
+  return VALID_UPGRADE_FOCUS.has(value as UpgradeFocus);
+}
 
 function isTradeSort(value: string): value is TradeSortField {
   return VALID_TRADE_SORTS.has(value as TradeSortField);
@@ -119,7 +136,14 @@ Commands:
   sync [--char <name>] [--source auto|ggg-oauth|local-xml|clipboard] [--force] [--json]
       Sync the active character via GGG OAuth, local XML fallback, or Windows clipboard share code.
   analyze [--json] [--sync]
-      Show native build analysis (gear resistances, stat totals, empty slots, warnings, skills).
+      Show native build analysis (gear resistances, stat totals, Keystones/Notables, empty slots, warnings, skills).
+  upgrades [--slot <slot>] [--focus auto|resistances|life|es|dps] [--max-price <n>]
+           [--currency any|exalted|chaos|divine] [--status securable|available|online] [--limit 3] [--league <name>] [--json]
+      Build-aware Trade2 upgrade finder ranked by net build utility (respects caps and keystones).
+  history [--char <name>] [--limit <n>] [--json]
+      Show timestamped build progression history and latest upgrade diff.
+  characters [--oauth] [--json]
+      List discovered characters (active build, Client.txt, local XML, history, optional GGG OAuth).
   trade [--category <slot>] [--stat "<name>[:min]"]... [--max-level <n>] [--max-price <n>]
         [--currency any|exalted|chaos|divine|exalted_divine] [--rarity normal|magic|rare|unique]
         [--min-dps <n>] [--min-pdps <n>] [--min-edps <n>] [--min-armour <n>] [--min-evasion <n>]
@@ -321,7 +345,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "analyze") {
-    let active = readActiveBuild(config);
+    let active = await loadActiveBuildWithPassives(config);
     if (!active || flags.sync) {
       const synced = await syncCharacter(config, {
         charName: typeof flags.char === "string" ? flags.char : null,
@@ -344,6 +368,74 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(active, null, 2));
     } else {
       console.log(formatBuildAnalysisMarkdown(active.build, active.analysis));
+    }
+    return;
+  }
+
+  if (cmd === "upgrades") {
+    const rawStatus = typeof flags.status === "string" ? flags.status : "securable";
+    if (!isTradeStatus(rawStatus)) {
+      console.error(
+        `Invalid --status "${rawStatus}". Expected one of: ${Array.from(VALID_TRADE_STATUSES).join(", ")}.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const rawFocus = typeof flags.focus === "string" ? flags.focus : "auto";
+    if (!isUpgradeFocus(rawFocus)) {
+      console.error(
+        `Invalid --focus "${rawFocus}". Expected one of: ${Array.from(VALID_UPGRADE_FOCUS).join(", ")}.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const numFlag = (k: string): number | undefined => {
+      const v = flags[k];
+      if (typeof v !== "string") return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    const res = await findBuildUpgrades(config, {
+      slot: typeof flags.slot === "string" ? flags.slot : undefined,
+      focus: rawFocus,
+      maxPrice: numFlag("max-price"),
+      priceCurrency: typeof flags.currency === "string" ? flags.currency : undefined,
+      status: rawStatus,
+      league: typeof flags.league === "string" ? flags.league : undefined,
+      limit: numFlag("limit") ?? 3,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(formatUpgradeSearchMarkdown(res));
+      if (!res.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "history") {
+    const limit = flags.limit !== undefined ? Number(flags.limit) : 10;
+    const report = readBuildHistory(config, {
+      charName: typeof flags.char === "string" ? flags.char : null,
+      limit: Number.isFinite(limit) ? limit : 10,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatBuildHistoryMarkdown(report));
+      if (!report.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "characters") {
+    const report = await listAvailableCharacters(config, {
+      includeGggOAuth: Boolean(flags.oauth),
+    });
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatCharacterListMarkdown(report));
     }
     return;
   }

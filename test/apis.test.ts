@@ -2,33 +2,27 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import test from "node:test";
 import {
-  assertNotRateLimited,
-  buildOAuthUserAgent,
-  clearRateLimitState,
-  draftOAuthRequestEmail,
   extractWikiInfoboxSummary,
-  fetchJsonCached,
-  listCacheEntries,
   lookupCurrencyPrice,
-  parseRateLimitHeaders,
-  recordRateLimit,
 } from "../src/apis.ts";
 import {
-  analyzeCharacterBuild,
-  decodeBuildShareCode,
-  normalizeGggCharacter,
-  parseBuildXml,
-} from "../src/character.ts";
+  buildOAuthUserAgent,
+  draftOAuthRequestEmail,
+} from "../src/ggg-oauth.ts";
 import {
-  buildTradeSearchPayload,
-  matchTradeStats,
-  normalizeTradeMods,
-  resolveCategory,
-} from "../src/trade.ts";
-import type { GggCharacterPayload, TradeStatEntry } from "../src/types.ts";
+  assertNotRateLimited,
+  clearRateLimitState,
+  fetchJsonCached,
+  listCacheEntries,
+  parseRateLimitHeaders,
+  recordRateLimit,
+} from "../src/http-cache.ts";
+import {
+  buildCompactPassiveIndex,
+  resolvePassiveNodes,
+} from "../src/passives.ts";
 
 test("parseRateLimitHeaders and proactive recordRateLimit enforce GGG policy/state limits", () => {
   clearRateLimitState();
@@ -49,9 +43,9 @@ test("parseRateLimitHeaders and proactive recordRateLimit enforce GGG policy/sta
   clearRateLimitState();
 });
 
-test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.3 tool", () => {
+test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.4 tool", () => {
   const ua = buildOAuthUserAgent({ oauthClientId: "poe2-test-client" });
-  assert.match(ua, /^OAuth poe2-test-client\/0\.3 \(contact: https:\/\/github\.com\/8Qbit\/poe2-companion\)$/);
+  assert.match(ua, /^OAuth poe2-test-client\/0\.4 \(contact: https:\/\/github\.com\/8Qbit\/poe2-companion\)$/);
 
   const draft = draftOAuthRequestEmail({ contactEmail: "dev@example.com" });
   assert.equal(draft.to, "oauth@grindinggear.com");
@@ -59,250 +53,6 @@ test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.3 too
   assert.match(draft.body, /Standalone/);
   assert.match(draft.body, /Trade2/);
   assert.ok(!/headless Path of Building/i.test(draft.body));
-});
-
-test("normalizeGggCharacter and analyzeCharacterBuild compute gear totals and warnings", () => {
-  const payload: GggCharacterPayload = {
-    character: {
-      name: "HeroTest",
-      class: "Stormweaver",
-      level: 32,
-      league: "Conquerors of Wraeclast",
-      passives: { hashes: [54447, 1755, 4739, 1755] },
-      equipment: [
-        {
-          id: "r1",
-          frameType: 2,
-          name: "Ember Band",
-          baseType: "Ruby Ring",
-          inventoryId: "Ring",
-          ilvl: 30,
-          implicitMods: ["+25% to Fire Resistance"],
-          explicitMods: [
-            "+40 to maximum Life",
-            "+12% to Fire and Cold Resistances",
-            "+10% to all Elemental Resistances",
-            "+14 to Intelligence",
-          ],
-        },
-        {
-          id: "h1",
-          frameType: 1,
-          baseType: "Twig Circlet",
-          inventoryId: "Helm",
-          ilvl: 10,
-          explicitMods: ["+15 to maximum Energy Shield"],
-          socketedItems: [{ baseType: "Firebolt", level: 10, quality: 10 }],
-        },
-      ],
-    },
-  };
-
-  const build = normalizeGggCharacter(payload);
-  assert.equal(build.className, "Sorceress");
-  assert.equal(build.ascendancy, "Stormweaver");
-  assert.equal(build.passiveCount, 3);
-  assert.equal(build.skillGroups.length, 1);
-
-  const analysis = analyzeCharacterBuild(build);
-  assert.equal(analysis.gearResistances.fire, 47);
-  assert.equal(analysis.gearResistances.cold, 22);
-  assert.equal(analysis.gearResistances.lightning, 10);
-  assert.equal(analysis.gearResistances.chaos, 0);
-  assert.equal(analysis.gearTotals.flatLife, 40);
-  assert.equal(analysis.gearTotals.flatEnergyShield, 15);
-  assert.equal(analysis.gearTotals.intelligence, 14);
-  assert.ok(analysis.emptySlots.includes("Boots"));
-  assert.ok(analysis.warnings.some((w) => /Boots/.test(w)));
-  assert.ok(analysis.warnings.some((w) => /Fire Resistance/.test(w)));
-});
-
-test("parseBuildXml interpolates PoB mod ranges and decodeBuildShareCode inflates share codes", () => {
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<PathOfBuilding2>
-  <Build className="Sorceress" ascendClassName="None" level="8">
-    <PlayerStat stat="Life" value="119"/>
-    <PlayerStat stat="FireResist" value="9"/>
-  </Build>
-  <Items activeItemSet="1">
-    <Item id="5">
-      Rarity: RARE
-Brood Band
-Lazuli Ring
-Item Level: 4
-Implicits: 1
-{tags:resource,mana}{range:0.5}+(20-30) to maximum Mana
-{tags:resource,life}{prefix}{range:0.75}+(10-20) to maximum Life
-{tags:fire_resistance}{suffix}{range:0.75}+(6-10)% to Fire Resistance
-      <ModRange id="1" range="0.5"/>
-    </Item>
-    <ItemSet id="1">
-      <Slot itemId="5" itemPbURL="" name="Ring 1"/>
-      <Slot itemId="0" itemPbURL="" name="Boots"/>
-    </ItemSet>
-  </Items>
-  <Skills activeSkillSet="1">
-    <SkillSet id="1">
-      <Skill slot="Weapon 1">
-        <Gem nameSpec="Firebolt" level="3" quality="0" enabled="true" corrupted="false"/>
-      </Skill>
-    </SkillSet>
-  </Skills>
-  <Tree activeSpec="1">
-    <Spec nodes="1755,4739"/>
-  </Tree>
-</PathOfBuilding2>`;
-
-  const shareCode = zlib
-    .deflateSync(Buffer.from(xml, "utf8"))
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  const decoded = decodeBuildShareCode(shareCode);
-  assert.ok(decoded.includes("<PathOfBuilding2>"));
-
-  const build = parseBuildXml(decoded, "TestSorceress");
-  assert.equal(build.name, "TestSorceress");
-  assert.equal(build.level, 8);
-  assert.equal(build.passiveCount, 2);
-  assert.equal(build.equipment.length, 1);
-  assert.equal(build.reportedStats?.Life, 119);
-  assert.equal(build.skillGroups[0]?.gems[0]?.name, "Firebolt");
-
-  const analysis = analyzeCharacterBuild(build);
-  assert.equal(analysis.gearTotals.flatMana, 25);
-  assert.equal(analysis.gearTotals.flatLife, 18);
-  assert.equal(analysis.gearResistances.fire, 9);
-  assert.ok(analysis.emptySlots.includes("Boots"));
-});
-
-test("parseBuildXml handles non-self-closing Gem/Slot/PlayerStat tags and reordered Item attributes", () => {
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<PathOfBuilding2>
-  <Build className="Duelist" ascendClassName="Master at Arms" level="69">
-    <PlayerStat stat="Life" value="1983"></PlayerStat>
-  </Build>
-  <Items activeItemSet="1">
-    <Item variant="1" id="7">
-      Rarity: RARE
-Rune Horn
-Commander Greathelm
-Item Level: 52
-Implicits: 0
-+26 to maximum Life
-    </Item>
-    <ItemSet id="1">
-      <Slot itemId="7" name="Helmet"></Slot>
-    </ItemSet>
-  </Items>
-  <Skills activeSkillSet="1">
-    <SkillSet id="1">
-      <Skill enabled="true">
-        <Gem nameSpec="Rolling Slam" level="12" quality="0" enabled="true" corrupted="false">
-          <StatSetIndex grantedEffect="RollingSlamPlayer" index="2"/>
-          <StatSetCalcsIndex grantedEffect="RollingSlamPlayer" index="2"/>
-        </Gem>
-        <Gem nameSpec="Lightning Attunement" level="1" quality="0" enabled="true"/>
-        <Gem nameSpec="Brutality I" level="1" quality="0" enabled="true"/>
-      </Skill>
-      <Skill enabled="true">
-        <Gem nameSpec="Herald of Thunder" level="13" quality="0" enabled="true" corrupted="false">
-          <StatSetIndex grantedEffect="HeraldOfThunderPlayer" index="2"/>
-        </Gem>
-        <Gem nameSpec="Electrocute" level="1" quality="0" enabled="true"/>
-      </Skill>
-    </SkillSet>
-  </Skills>
-  <Tree activeSpec="1">
-    <Spec nodes="1755"/>
-  </Tree>
-</PathOfBuilding2>`;
-
-  const build = parseBuildXml(xml, "TestDuelist");
-  assert.equal(build.reportedStats?.Life, 1983);
-  assert.equal(build.equipment.length, 1);
-  assert.equal(build.equipment[0]?.slot, "Helmet");
-  assert.equal(build.skillGroups.length, 2);
-  assert.equal(build.skillGroups[0]?.gems[0]?.name, "Rolling Slam");
-  assert.equal(build.skillGroups[0]?.gems[0]?.level, 12);
-  assert.deepEqual(
-    build.skillGroups[0]?.gems.map((g) => g.name),
-    ["Rolling Slam", "Lightning Attunement", "Brutality I"],
-  );
-  assert.equal(build.skillGroups[1]?.gems[0]?.name, "Herald of Thunder");
-  assert.equal(build.skillGroups[1]?.gems[0]?.level, 13);
-  assert.deepEqual(
-    build.skillGroups[1]?.gems.map((g) => g.name),
-    ["Herald of Thunder", "Electrocute"],
-  );
-});
-
-test("trade helpers resolve category aliases, rank stats, normalize PoE 2 mod objects, and build payloads", () => {
-  assert.equal(resolveCategory("boots"), "armour.boots");
-  assert.equal(resolveCategory("Body Armour"), "armour.chest");
-  assert.equal(resolveCategory("weapon.wand"), "weapon.wand");
-  assert.equal(resolveCategory("nonexistent_slot"), null);
-
-  const sampleStats: TradeStatEntry[] = [
-    { id: "explicit.stat_2653955271", text: "Damage Penetrates #% Fire Resistance", type: "explicit" },
-    { id: "explicit.stat_3372524247", text: "#% to Fire Resistance", type: "explicit" },
-    { id: "pseudo.pseudo_total_fire_resistance", text: "+#% total to Fire Resistance", type: "pseudo" },
-    { id: "explicit.stat_4095671657", text: "#% to Maximum Fire Resistance", type: "explicit" },
-  ];
-  const ranked = matchTradeStats(sampleStats, "fire resistance", 3);
-  assert.equal(ranked[0]?.id, "pseudo.pseudo_total_fire_resistance");
-  assert.equal(ranked[1]?.id, "explicit.stat_3372524247");
-
-  assert.deepEqual(
-    normalizeTradeMods([
-      { description: "+20% to [Resistances|Fire Resistance]" },
-      { description: "+30 to [Evasion] Rating" },
-      "10% increased Movement Speed",
-    ]),
-    ["+20% to Fire Resistance", "+30 to Evasion Rating", "10% increased Movement Speed"],
-  );
-
-  const payload = buildTradeSearchPayload(
-    { maxLevel: 8, maxPrice: 5, priceCurrency: "exalted", status: "securable" },
-    "armour.boots",
-    [{ input: "fire resistance", id: "pseudo.pseudo_total_fire_resistance", text: "+#% total to Fire Resistance", min: 15 }],
-  );
-  assert.deepEqual(payload, {
-    query: {
-      status: { option: "securable" },
-      stats: [
-        {
-          type: "and",
-          filters: [
-            { id: "pseudo.pseudo_total_fire_resistance", value: { min: 15 }, disabled: false },
-          ],
-        },
-      ],
-      filters: {
-        type_filters: { filters: { category: { option: "armour.boots" } } },
-        req_filters: { filters: { lvl: { max: 8 } } },
-        trade_filters: { filters: { price: { max: 5, option: "exalted" } } },
-      },
-    },
-    sort: { price: "asc" },
-  });
-
-  const uniquePayload = buildTradeSearchPayload(
-    { name: "Dusk Vigil", status: "securable" },
-    "weapon.staff",
-    [],
-  );
-  assert.deepEqual(uniquePayload, {
-    query: {
-      status: { option: "securable" },
-      name: "Dusk Vigil",
-      filters: {
-        type_filters: { filters: { category: { option: "weapon.staff" } } },
-      },
-    },
-    sort: { price: "asc" },
-  });
 });
 
 test("fetchJsonCached cacheOnly returns cache_miss, cache, or stale_cache without network calls and listCacheEntries inspects disk cache", async () => {
@@ -362,119 +112,6 @@ test("fetchJsonCached cacheOnly returns cache_miss, cache, or stale_cache withou
   }
 });
 
-test("matchTradeStats skips broken pseudo movement speed and buildTradeSearchPayload supports equipment_filters, sort, and relative currency", () => {
-  const stats: TradeStatEntry[] = [
-    { id: "pseudo.pseudo_increased_movement_speed", text: "#% increased Movement Speed", type: "pseudo" },
-    { id: "explicit.stat_2250533757", text: "#% increased Movement Speed", type: "explicit" },
-  ];
-  const ranked = matchTradeStats(stats, "movement speed", 2);
-  assert.equal(ranked[0]?.id, "explicit.stat_2250533757");
-
-  const payload = buildTradeSearchPayload(
-    {
-      minPdps: 250,
-      minArmour: 150,
-      maxPrice: 10,
-      priceCurrency: "any",
-      sort: "pdps",
-      status: "securable",
-    },
-    "weapon.twomace",
-    [],
-  );
-  assert.deepEqual(payload, {
-    query: {
-      status: { option: "securable" },
-      filters: {
-        type_filters: { filters: { category: { option: "weapon.twomace" } } },
-        equipment_filters: { filters: { pdps: { min: 250 }, ar: { min: 150 } } },
-        trade_filters: { filters: { price: { max: 10 } } },
-      },
-    },
-    sort: { pdps: "desc" },
-  });
-});
-
-test("parseBuildXml extracts weaponSets and extended PlayerStat, normalizeGggCharacter maps inventory, and analyzeCharacterBuild flags quality/attr/gem conflicts", () => {
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<PathOfBuilding2>
-  <Build className="Duelist" ascendClassName="Master at Arms" level="70">
-    <PlayerStat stat="Life" value="1983"/>
-    <PlayerStat stat="TotalDPS" value="9968.9"/>
-    <PlayerStat stat="ManaCost" value="98"/>
-    <PlayerStat stat="LightningResistOverCap" value="4"/>
-    <PlayerStat stat="Dex" value="92"/>
-    <PlayerStat stat="ReqDex" value="88"/>
-  </Build>
-  <Items activeItemSet="1">
-    <Item id="1">
-      Rarity: RARE
-Foe Bane
-Anvil Maul
-Item Level: 74
-Quality: 0
-Implicits: 0
-+3 to Level of all Melee Skills
-    </Item>
-    <ItemSet id="1">
-      <Slot itemId="1" name="Weapon 1 Swap"/>
-    </ItemSet>
-  </Items>
-  <Skills activeSkillSet="1">
-    <SkillSet id="1">
-      <Skill enabled="true" set1="false" set2="true" set3="false">
-        <Gem nameSpec="Rolling Slam" level="12" quality="0" enabled="true" corrupted="false"/>
-        <Gem nameSpec="Lightning Attunement" level="1" quality="0" enabled="true" corrupted="false"/>
-        <Gem nameSpec="Brutality I" level="1" quality="0" enabled="true" corrupted="false"/>
-      </Skill>
-      <Skill enabled="true" set1="true" set2="true" set3="true">
-        <Gem nameSpec="Herald of Thunder" level="13" quality="0" enabled="true" corrupted="false"/>
-        <Gem nameSpec="Elemental Focus" level="1" quality="0" enabled="true" corrupted="false"/>
-        <Gem nameSpec="Electrocute" level="1" quality="0" enabled="true" corrupted="false"/>
-      </Skill>
-    </SkillSet>
-  </Skills>
-  <Tree activeSpec="1">
-    <Spec nodes="1755"/>
-  </Tree>
-</PathOfBuilding2>`;
-
-  const parsed = parseBuildXml(xml, "Jaxter");
-  assert.equal(parsed.reportedStats?.TotalDPS, 9968.9);
-  assert.equal(parsed.reportedStats?.ManaCost, 98);
-  assert.equal(parsed.reportedStats?.LightningResistOverCap, 4);
-  assert.deepEqual(parsed.skillGroups[0]?.weaponSets, [2]);
-  assert.deepEqual(parsed.skillGroups[1]?.weaponSets, [1, 2, 3]);
-
-  const analysis = analyzeCharacterBuild(parsed);
-  assert.ok(analysis.warnings.some((w) => /0% Quality/.test(w)));
-  assert.ok(analysis.warnings.some((w) => /Tight Dex margin: 92\/88/.test(w)));
-  assert.ok(analysis.warnings.some((w) => /Brutality cuts elemental damage/.test(w)));
-  assert.ok(analysis.warnings.some((w) => /Elemental Focus prevents inflicting Elemental Ailments/.test(w)));
-
-  const ggg = normalizeGggCharacter({
-    character: {
-      name: "InvTest",
-      class: "Duelist",
-      level: 70,
-      equipment: [],
-      inventory: [
-        {
-          id: "inv1",
-          frameType: 2,
-          name: "Wrath Crest",
-          baseType: "Corsair Cap",
-          ilvl: 50,
-          explicitMods: ["+33% to Cold Resistance"],
-        },
-      ],
-    },
-  });
-  assert.equal(ggg.inventory?.length, 1);
-  assert.equal(ggg.inventory?.[0]?.name, "Wrath Crest");
-  assert.equal(ggg.inventory?.[0]?.slot, "Inventory");
-});
-
 test("lookupCurrencyPrice converts cached poe.ninja prices and extractWikiInfoboxSummary formats MediaWiki infoboxes", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "poe2-curr-test-"));
   try {
@@ -527,4 +164,44 @@ test("lookupCurrencyPrice converts cached poe.ninja prices and extractWikiInfobo
   assert.match(summary, /Active Skill Gem \(Attack, Trigger, Melee, AoE\)/);
   assert.match(summary, /Triggered on Slam/);
   assert.ok(!summary.includes("[["));
+});
+
+test("buildCompactPassiveIndex compacts Keystones/Notables and resolvePassiveNodes classifies them", () => {
+  const index = buildCompactPassiveIndex({
+    tree: "0.2",
+    classes: [{ ascendancies: [{ id: "Titan", name: "Titan" }] }],
+    nodes: {
+      "1": { name: "Small Str", stats: ["+5 to Strength"] },
+      "10": {
+        name: "Iron Reflexes",
+        isKeystone: true,
+        stats: ["Converts all [Evasion] Rating to [Armour]"],
+      },
+      "20": {
+        name: "Heavy Weaponry",
+        isNotable: true,
+        stats: ["25% increased Melee Damage"],
+      },
+      "30": {
+        name: "Earthbreaker",
+        isNotable: true,
+        ascendancyId: "Titan",
+        stats: ["20% chance for Slam Skills to cause Aftershocks"],
+      },
+    },
+  });
+
+  assert.equal(index.treeVersion, "0.2");
+  assert.equal(index.nodes["1"], undefined);
+  assert.equal(index.nodes["10"]?.kind, "keystone");
+  assert.equal(index.nodes["10"]?.stats[0], "Converts all Evasion Rating to Armour");
+  assert.equal(index.nodes["30"]?.kind, "ascendancy");
+  assert.equal(index.nodes["30"]?.ascendancy, "Titan");
+
+  const resolved = resolvePassiveNodes([1, 10, 20, 30, 999], index);
+  assert.equal(resolved.totalNodes, 5);
+  assert.equal(resolved.matchedCount, 3);
+  assert.deepEqual(resolved.keystones.map((k) => k.name), ["Iron Reflexes"]);
+  assert.deepEqual(resolved.ascendancyNotables.map((n) => n.name), ["Earthbreaker"]);
+  assert.deepEqual(resolved.notables.map((n) => n.name), ["Heavy Weaponry"]);
 });

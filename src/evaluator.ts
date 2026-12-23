@@ -9,6 +9,8 @@ import type {
   ItemEvaluationResult,
   ItemStatSummary,
   ParsedClipboardItem,
+  TradeItemMetrics,
+  TradeSearchParams,
   TradeSearchResult,
   TradeStatFilterInput,
 } from "./types.ts";
@@ -76,6 +78,19 @@ const ITEM_CLASS_TO_TRADE_CATEGORY: Readonly<Record<string, string>> = {
   "two hand maces": "weapon.twomace",
 };
 
+const METRIC_LABELS: Array<[keyof TradeItemMetrics, string, string]> = [
+  ["pdps", "pDPS", ""],
+  ["edps", "eDPS", ""],
+  ["dps", "DPS", ""],
+  ["aps", "APS", ""],
+  ["crit", "Crit", "%"],
+  ["armour", "AR", ""],
+  ["evasion", "EV", ""],
+  ["es", "ES", ""],
+  ["block", "Block", "%"],
+  ["spirit", "Spirit", ""],
+];
+
 function stripTagSuffix(line: string): string {
   return line.replace(/\s*\((implicit|enchant|rune|crafted|fractured)\)\s*$/i, "").trim();
 }
@@ -90,6 +105,34 @@ function scoreDefenseUtility(stats: ItemStatSummary): number {
     stats.flatEnergyShield * 0.3 +
     stats.movementSpeed * 2
   );
+}
+
+export function computeMetricDeltas(
+  candidate: TradeItemMetrics | null | undefined,
+  equipped: TradeItemMetrics | null | undefined,
+): TradeItemMetrics | null {
+  if (!candidate || !equipped) return null;
+  const out: TradeItemMetrics = {};
+  for (const [key] of METRIC_LABELS) {
+    const a = candidate[key];
+    const b = equipped[key];
+    if (a !== undefined && b !== undefined) {
+      const delta = Math.round((a - b) * 100) / 100;
+      if (delta !== 0) out[key] = delta;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export function formatMetricsLine(metrics: TradeItemMetrics, signed = false): string[] {
+  const out: string[] = [];
+  for (const [key, label, unit] of METRIC_LABELS) {
+    const val = metrics[key];
+    if (val === undefined || val === 0) continue;
+    const prefix = signed && val > 0 ? "+" : "";
+    out.push(`${prefix}${val}${unit} ${label}`);
+  }
+  return out;
 }
 
 function pickComparisonSlot(
@@ -170,7 +213,7 @@ const STAT_LABELS: Array<[keyof ItemStatSummary, string, string]> = [
   ["spirit", "Spirit", ""],
 ];
 
-function formatDeltaHighlights(deltas: ItemStatSummary): string[] {
+export function formatDeltaHighlights(deltas: ItemStatSummary): string[] {
   const out: string[] = [];
   for (const [key, label, unit] of STAT_LABELS) {
     const val = deltas[key];
@@ -184,7 +227,7 @@ function formatDeltaHighlights(deltas: ItemStatSummary): string[] {
 function buildPriceCheckFilters(
   item: ParsedClipboardItem,
   stats: ItemStatSummary,
-): { category?: string; name?: string; stats: TradeStatFilterInput[] } | null {
+): Partial<TradeSearchParams> | null {
   const categoryKey = (item.itemClass ?? "").trim().toLowerCase();
   const category = ITEM_CLASS_TO_TRADE_CATEGORY[categoryKey];
   if (item.rarity?.toLowerCase() === "unique" && item.name) {
@@ -204,7 +247,22 @@ function buildPriceCheckFilters(
   pushFloor("chaos resistance", stats.chaosRes, 10);
   pushFloor("maximum life", stats.flatLife, 40);
   pushFloor("movement speed", stats.movementSpeed, 10);
-  return { category, stats: filters };
+
+  const m = item.metrics;
+  const query: Partial<TradeSearchParams> = { category, stats: filters };
+  if (m?.pdps !== undefined && m.pdps >= 80) {
+    query.minPdps = Math.floor(m.pdps * 0.85);
+  }
+  if (m?.armour !== undefined && m.armour >= 150) {
+    query.minArmour = Math.floor(m.armour * 0.8);
+  }
+  if (m?.evasion !== undefined && m.evasion >= 150) {
+    query.minEvasion = Math.floor(m.evasion * 0.8);
+  }
+  if (m?.es !== undefined && m.es >= 80) {
+    query.minEs = Math.floor(m.es * 0.8);
+  }
+  return query;
 }
 
 /**
@@ -244,32 +302,67 @@ export async function evaluateClipboardItem(
     ...parsed.explicits,
   ].map(stripTagSuffix);
   const candidateStats = summarizeModLines(candidateMods);
+  const candidateMetrics = parsed.metrics ?? null;
+  const equippedMetrics = equippedItem?.metrics ?? null;
 
   let equippedStats: ItemStatSummary | null = null;
   let deltas: ItemStatSummary | null = null;
+  let metricDeltas: TradeItemMetrics | null = null;
   let highlights: string[] = [];
   let verdict = "";
 
   if (!matchedSlot) {
-    highlights = formatDeltaHighlights(candidateStats);
+    highlights = [
+      ...(candidateMetrics ? formatMetricsLine(candidateMetrics) : []),
+      ...formatDeltaHighlights(candidateStats),
+    ];
     verdict = "Parsed item (no directly comparable equipment slot matched in active build).";
   } else if (!equippedItem) {
-    highlights = formatDeltaHighlights(candidateStats);
+    highlights = [
+      ...(candidateMetrics ? formatMetricsLine(candidateMetrics) : []),
+      ...formatDeltaHighlights(candidateStats),
+    ];
     verdict = `Fills currently empty ${matchedSlot} slot${highlights.length > 0 ? ` (${highlights.join(", ")})` : ""}.`;
   } else {
     equippedStats = summarizeModLines(getItemAllMods(equippedItem));
     deltas = computeDeltas(candidateStats, equippedStats);
-    highlights = formatDeltaHighlights(deltas);
+    metricDeltas = computeMetricDeltas(candidateMetrics, equippedMetrics);
+    const metricHighlights = metricDeltas ? formatMetricsLine(metricDeltas, true) : [];
+    const statHighlights = formatDeltaHighlights(deltas);
+    highlights = [...metricHighlights, ...statHighlights];
+
+    const isWeaponSlot = matchedSlot.startsWith("Weapon 1");
+    const dpsDelta = metricDeltas?.dps ?? metricDeltas?.pdps ?? 0;
+    const defDelta =
+      (metricDeltas?.armour ?? 0) * 0.08 +
+      (metricDeltas?.evasion ?? 0) * 0.08 +
+      (metricDeltas?.es ?? 0) * 0.15 +
+      (metricDeltas?.block ?? 0) * 2.5;
     const totalResDelta = deltas.fireRes + deltas.coldRes + deltas.lightningRes + deltas.chaosRes;
-    const scoreDelta = scoreDefenseUtility(candidateStats) - scoreDefenseUtility(equippedStats);
-    if (scoreDelta > 15) {
-      verdict = `Likely defensive/utility upgrade for ${matchedSlot} (${highlights.join(", ")}).`;
+    const scoreDelta =
+      scoreDefenseUtility(candidateStats) -
+      scoreDefenseUtility(equippedStats) +
+      defDelta +
+      (isWeaponSlot ? dpsDelta * 0.35 : 0);
+
+    if (isWeaponSlot && metricDeltas && (metricDeltas.dps !== undefined || metricDeltas.pdps !== undefined)) {
+      if (dpsDelta >= 20) {
+        verdict = `Likely weapon DPS upgrade for ${matchedSlot} (${highlights.join(", ")}).`;
+      } else if (dpsDelta <= -20) {
+        verdict = `Likely weapon DPS downgrade for ${matchedSlot} (${highlights.join(", ")}).`;
+      } else {
+        verdict = `Comparable weapon DPS for ${matchedSlot} (${highlights.join(", ")}).`;
+      }
+    } else if (scoreDelta > 15) {
+      verdict = `Likely upgrade for ${matchedSlot} (${highlights.join(", ")}).`;
     } else if (scoreDelta < -15) {
-      verdict = `Likely downgrade defensively for ${matchedSlot} (${highlights.join(", ")}).`;
+      verdict = `Likely downgrade for ${matchedSlot} (${highlights.join(", ")}).`;
     } else if (totalResDelta !== 0 || highlights.length > 0) {
       verdict = `Trade-off / sidegrade for ${matchedSlot} (${highlights.join(", ")}).`;
+    } else if (isWeaponSlot && candidateMetrics && (candidateMetrics.pdps || candidateMetrics.dps)) {
+      verdict = `Parsed weapon metrics (${formatMetricsLine(candidateMetrics).join(", ")}); equipped ${matchedSlot} lacks local damage stats for exact DPS delta.`;
     } else {
-      verdict = `Comparable core stats vs equipped ${matchedSlot} (check DPS/weapon/special mods manually).`;
+      verdict = `Comparable core stats vs equipped ${matchedSlot} (check special/skill mods manually).`;
     }
   }
 
@@ -278,9 +371,7 @@ export async function evaluateClipboardItem(
     const query = buildPriceCheckFilters(parsed, candidateStats);
     if (query) {
       priceCheck = await searchTradeItems(config, {
-        category: query.category,
-        name: query.name,
-        stats: query.stats,
+        ...query,
         status: "securable",
         limit: 5,
       });
@@ -295,6 +386,9 @@ export async function evaluateClipboardItem(
     candidateStats,
     equippedStats,
     deltas,
+    candidateMetrics,
+    equippedMetrics,
+    metricDeltas,
     verdict,
     highlights,
     priceCheck,
@@ -320,6 +414,18 @@ export function formatItemEvaluationMarkdown(res: ItemEvaluationResult): string 
         : res.equippedItem.baseType
       : "*(empty)*";
     lines.push(`- Compared Against: **${res.matchedSlot}** — ${eqLabel}`);
+  }
+  if (res.candidateMetrics) {
+    const metricParts = formatMetricsLine(res.candidateMetrics);
+    if (metricParts.length > 0) {
+      lines.push(`- Item Metrics: ${metricParts.join(" | ")}`);
+    }
+  }
+  if (res.metricDeltas) {
+    const deltaParts = formatMetricsLine(res.metricDeltas, true);
+    if (deltaParts.length > 0) {
+      lines.push(`- Metric Deltas: ${deltaParts.join(" | ")}`);
+    }
   }
   if (res.deltas && res.highlights.length > 0) {
     lines.push(`- Stat Deltas: ${res.highlights.join(" | ")}`);

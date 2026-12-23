@@ -3,11 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   fetchActiveLeagues,
-  fetchGggCharacter,
   fetchLiveEconomy,
   fetchMetaSnapshot,
-  getOAuthStatus,
-  listCacheEntries,
 } from "./apis.ts";
 import {
   analyzeCharacterBuild,
@@ -16,11 +13,25 @@ import {
   parseBuildXml,
 } from "./character.ts";
 import {
+  fetchGggCharacter,
+  fetchGggCharacters,
+  getOAuthStatus,
+} from "./ggg-oauth.ts";
+import { listHistoryCharacters, recordBuildHistory } from "./history.ts";
+import {
+  ensureDir,
+  listCacheEntries,
+  readJsonOrNull,
+  sanitizeFileSegment,
+  writeJsonAtomic,
+} from "./http-cache.ts";
+import {
   discoverLocalBuilds,
   readLocalClientLog,
   readLocalGameConfig,
   readWindowsClipboardItem,
 } from "./local-client.ts";
+import { fetchPassiveTreeIndex } from "./passives.ts";
 import type {
   BuildProviderCandidate,
   BuildProviderConfig,
@@ -29,7 +40,9 @@ import type {
   BuildStatePreview,
   BuildSyncSource,
   CharacterBuildModel,
+  CharacterListReport,
   CompanionConfig,
+  DiscoveredCharacter,
   ProviderStatusEntry,
   ProvidersStatus,
   SelectBuildProviderOptions,
@@ -41,6 +54,8 @@ import type {
   SyncResult,
   UnifiedSnapshot,
 } from "./types.ts";
+
+export { sanitizeFileSegment } from "./http-cache.ts";
 
 export const VALID_BUILD_SYNC_SOURCES: ReadonlySet<BuildSyncSource> = new Set([
   "auto",
@@ -59,34 +74,6 @@ function summarizeBuild(build: CharacterBuildModel): SyncCharacterSummary {
   };
 }
 
-function ensureDir(dir: string): void {
-  fs.mkdirSync(dir, { recursive: true });
-}
-
-function writeJsonAtomic(filePath: string, data: unknown): void {
-  ensureDir(path.dirname(filePath));
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
-  fs.renameSync(tmp, filePath);
-}
-
-function readJsonOrNull<T>(filePath: string): T | null {
-  if (!fs.existsSync(filePath)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
-  } catch {
-    return null;
-  }
-}
-
-export function sanitizeFileSegment(name: string | null | undefined): string {
-  const cleaned = String(name ?? "")
-    .trim()
-    .replace(/[^a-zA-Z0-9._-]+/g, "_")
-    .replace(/^[._]+|[._]+$/g, "");
-  return cleaned || "character";
-}
-
 function isPowershellAvailable(): boolean {
   if (process.platform === "win32") return true;
   const check = spawnSync("which", ["powershell.exe"], { stdio: "ignore" });
@@ -97,6 +84,26 @@ export function readActiveBuild(
   config: Pick<CompanionConfig, "activeBuildPath">,
 ): StoredActiveBuild | null {
   return readJsonOrNull<StoredActiveBuild>(config.activeBuildPath);
+}
+
+/**
+ * Load active build from disk and enrich analysis with cached passive tree keystones/notables (0 network calls).
+ */
+export async function loadActiveBuildWithPassives(
+  config: Pick<CompanionConfig, "activeBuildPath" | "cacheDir">,
+): Promise<StoredActiveBuild | null> {
+  const active = readActiveBuild(config);
+  if (!active) return null;
+  if (!active.analysis.passives && active.build.passiveNodeIds.length > 0) {
+    const cached = await fetchPassiveTreeIndex(config, { cacheOnly: true });
+    if (cached.ok) {
+      return {
+        ...active,
+        analysis: analyzeCharacterBuild(active.build, cached.data),
+      };
+    }
+  }
+  return active;
 }
 
 /**
@@ -260,6 +267,27 @@ function persistActiveBuild(
 ): void {
   writeJsonAtomic(config.syncStatePath, storedSync);
   writeJsonAtomic(config.activeBuildPath, active);
+  try {
+    recordBuildHistory(config, active.build, active.analysis, storedSync.providerUsed, active.syncedAt);
+  } catch {
+    // Non-fatal if history write fails.
+  }
+}
+
+async function analyzeWithPassives(
+  config: Pick<CompanionConfig, "cacheDir">,
+  build: CharacterBuildModel,
+) {
+  let passiveIndex = null;
+  if (build.passiveNodeIds.length > 0) {
+    try {
+      const idx = await fetchPassiveTreeIndex(config);
+      if (idx.ok) passiveIndex = idx.data;
+    } catch {
+      // Non-fatal if passive tree export cannot be fetched.
+    }
+  }
+  return analyzeCharacterBuild(build, passiveIndex);
 }
 
 async function trySyncCandidate(
@@ -303,7 +331,7 @@ async function trySyncCandidate(
       ) {
         build.name = prevActive.build.name;
       }
-      const analysis = analyzeCharacterBuild(build);
+      const analysis = await analyzeWithPassives(config, build);
       const stored: StoredSyncState = {
         providerUsed: "clipboard",
         characterName: build.name,
@@ -359,7 +387,7 @@ async function trySyncCandidate(
       writeJsonAtomic(outPath, { fetchedAt: nowIso, character: data });
 
       const build = normalizeGggCharacter(data, resolvedChar);
-      const analysis = analyzeCharacterBuild(build);
+      const analysis = await analyzeWithPassives(config, build);
       const stored: StoredSyncState = {
         providerUsed: "ggg-oauth",
         characterName: build.name,
@@ -418,7 +446,7 @@ async function trySyncCandidate(
   try {
     const xml = fs.readFileSync(selection.ref, "utf8");
     const build = parseBuildXml(xml, selection.buildName || resolvedChar || "Character", "local-xml");
-    const analysis = analyzeCharacterBuild(build);
+    const analysis = await analyzeWithPassives(config, build);
     const stored: StoredSyncState = {
       providerUsed: "local-xml",
       characterName: build.name,
@@ -460,9 +488,27 @@ export async function syncCharacter(
   { charName = null, source = "auto", force = false }: SyncCharacterOptions = {},
 ): Promise<SyncResult> {
   const localLog = readLocalClientLog(config);
-  const resolvedChar = charName || (localLog.ok ? localLog.activeCharacter?.name : null) || null;
-  const localBuilds = discoverLocalBuilds(config);
   const oauthStatus = getOAuthStatus(config);
+  let resolvedChar = charName || (localLog.ok ? localLog.activeCharacter?.name : null) || null;
+  if (
+    !resolvedChar &&
+    (source === "auto" || source === "ggg-oauth") &&
+    (oauthStatus.tokenValid || oauthStatus.canRefresh)
+  ) {
+    try {
+      const list = await fetchGggCharacters(config);
+      const chars = Array.isArray(list.characters) ? list.characters : [];
+      const leagueMatches = chars.filter(
+        (c) => c.league?.toLowerCase() === config.league.toLowerCase(),
+      );
+      const pool = leagueMatches.length > 0 ? leagueMatches : chars;
+      pool.sort((a, b) => Number(b.level ?? 0) - Number(a.level ?? 0));
+      resolvedChar = pool[0]?.name?.trim() || null;
+    } catch {
+      // Fall through to local candidates or explicit error.
+    }
+  }
+  const localBuilds = discoverLocalBuilds(config);
   const candidates = listBuildProviderCandidates(config, {
     charName: resolvedChar,
     source,
@@ -709,5 +755,124 @@ export function formatSnapshotMarkdown(snapshot: UnifiedSnapshot): string {
     lines.push(`- ${info.ready ? "[OK]" : "[--]"} \`${key}\`${info.note ? ` — ${info.note}` : ""}`);
   }
 
+  return lines.join("\n");
+}
+
+/**
+ * Discover available characters across active build cache, Client.txt, local XML builds, history, and optional GGG OAuth.
+ */
+export async function listAvailableCharacters(
+  config: CompanionConfig,
+  { includeGggOAuth = false }: { includeGggOAuth?: boolean } = {},
+): Promise<CharacterListReport> {
+  const byName = new Map<string, DiscoveredCharacter>();
+  const upsert = (
+    name: string,
+    source: string,
+    info: { className?: string | null; level?: number | null; league?: string | null } = {},
+  ): void => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    const existing = byName.get(key);
+    if (!existing) {
+      byName.set(key, {
+        name: trimmed,
+        className: info.className ?? null,
+        level: info.level ?? null,
+        league: info.league ?? null,
+        sources: [source],
+        active: false,
+      });
+      return;
+    }
+    if (!existing.sources.includes(source)) existing.sources.push(source);
+    if (info.className && !existing.className) existing.className = info.className;
+    if (typeof info.level === "number" && (existing.level === null || info.level > existing.level)) {
+      existing.level = info.level;
+    }
+    if (info.league && !existing.league) existing.league = info.league;
+  };
+
+  const active = readActiveBuild(config);
+  const activeName = active?.build.name ?? null;
+  if (active) {
+    upsert(active.build.name, "active-build", {
+      className: active.build.ascendancy || active.build.className,
+      level: active.build.level,
+      league: active.build.league,
+    });
+  }
+
+  const log = readLocalClientLog(config);
+  if (log.ok) {
+    for (const c of log.sessionCharacters) {
+      upsert(c.name, "client-log", { className: c.className, level: c.level });
+    }
+  }
+
+  for (const b of discoverLocalBuilds(config)) {
+    if (b.kind === "pob2_xml") {
+      upsert(b.name, "local-xml");
+    }
+  }
+
+  for (const h of listHistoryCharacters(config)) {
+    upsert(h.name, "history", { className: h.className, level: h.level, league: h.league });
+  }
+
+  let oauthQueried = false;
+  let oauthError: string | undefined;
+  const oauth = getOAuthStatus(config);
+  if (includeGggOAuth && (oauth.tokenValid || oauth.canRefresh)) {
+    oauthQueried = true;
+    try {
+      const res = await fetchGggCharacters(config);
+      for (const c of Array.isArray(res.characters) ? res.characters : []) {
+        if (!c?.name) continue;
+        upsert(c.name, "ggg-oauth", {
+          className: c.class ?? null,
+          level: typeof c.level === "number" ? c.level : null,
+          league: c.league ?? null,
+        });
+      }
+    } catch (err) {
+      oauthError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const activeKey = (activeName ?? (log.ok ? log.activeCharacter?.name : null) ?? "").toLowerCase();
+  const characters = Array.from(byName.values())
+    .map((c) => ({ ...c, active: Boolean(activeKey && c.name.toLowerCase() === activeKey) }))
+    .sort((a, b) => Number(b.active) - Number(a.active) || (b.level ?? 0) - (a.level ?? 0) || a.name.localeCompare(b.name));
+
+  return {
+    ok: true,
+    league: config.league,
+    activeCharacter: activeName ?? (log.ok ? log.activeCharacter?.name ?? null : null),
+    characters,
+    oauthQueried,
+    ...(oauthError ? { oauthError } : {}),
+  };
+}
+
+export function formatCharacterListMarkdown(report: CharacterListReport): string {
+  const lines: string[] = [];
+  lines.push(`### Discovered Characters (${report.league})`);
+  if (report.oauthError) {
+    lines.push(`- GGG OAuth character list error: ${report.oauthError}`);
+  }
+  if (report.characters.length === 0) {
+    lines.push("- No characters found yet (sync a build, play with Client.txt, or configure GGG OAuth).");
+    return lines.join("\n");
+  }
+  lines.push("", "| Character | Class | Lv | League | Sources |");
+  lines.push("|---|---|---:|---|---|");
+  for (const c of report.characters) {
+    const activeMark = c.active ? " *(active)*" : "";
+    lines.push(
+      `| **${c.name}**${activeMark} | ${c.className ?? "?"} | ${c.level ?? "?"} | ${c.league ?? "—"} | ${c.sources.join(", ")} |`,
+    );
+  }
   return lines.join("\n");
 }

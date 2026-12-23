@@ -1,4 +1,5 @@
 import zlib from "node:zlib";
+import { resolvePassiveNodes } from "./passives.ts";
 import type {
   BuildAnalysis,
   CharacterBuildModel,
@@ -13,7 +14,9 @@ import type {
   GggItem,
   GggItemProperty,
   ItemStatSummary,
+  PassiveTreeIndex,
   SlotHighlight,
+  TradeItemMetrics,
 } from "./types.ts";
 
 const BASE_CLASSES: ReadonlySet<string> = new Set([
@@ -199,12 +202,124 @@ function parseGemEntry(gem: GggGem): CharacterGem | null {
   };
 }
 
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function parseDamageRangesAvg(raw: string): number {
+  const re = /(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)/g;
+  let total = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw)) !== null) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      total += (a + b) / 2;
+    }
+  }
+  return total;
+}
+
+function stripPropMarkup(raw: string): string {
+  return raw
+    .replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, "$1")
+    .replace(/\((?:augmented|unmet|mutated|fractured)\)/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Parse local weapon DPS (pDPS/eDPS/DPS/APS/Crit) and armour/shield metrics from PoE 2 item property lines.
+ */
+export function parseItemMetricsFromLines(lines: string[]): TradeItemMetrics | undefined {
+  let physAvg = 0;
+  let eleAvg = 0;
+  let chaosAvg = 0;
+  let aps: number | undefined;
+  let crit: number | undefined;
+  let armour: number | undefined;
+  let evasion: number | undefined;
+  let es: number | undefined;
+  let block: number | undefined;
+  let spirit: number | undefined;
+
+  for (const rawLine of lines) {
+    const line = stripPropMarkup(rawLine);
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const val = line.slice(colon + 1).trim();
+    if (!val) continue;
+
+    if (key === "physical damage") {
+      physAvg += parseDamageRangesAvg(val);
+    } else if (key === "elemental damage") {
+      eleAvg += parseDamageRangesAvg(val);
+    } else if (key === "chaos damage") {
+      chaosAvg += parseDamageRangesAvg(val);
+    } else if (key === "attacks per second") {
+      const m = /\d+(?:\.\d+)?/.exec(val);
+      if (m) aps = Number(m[0]);
+    } else if (key === "critical hit chance" || key === "critical strike chance") {
+      const m = /\d+(?:\.\d+)?/.exec(val);
+      if (m) crit = Number(m[0]);
+    } else if (key === "armour") {
+      const m = /\d+/.exec(val);
+      if (m) armour = Number(m[0]);
+    } else if (key === "evasion rating" || key === "evasion") {
+      const m = /\d+/.exec(val);
+      if (m) evasion = Number(m[0]);
+    } else if (key === "energy shield") {
+      const m = /\d+/.exec(val);
+      if (m) es = Number(m[0]);
+    } else if (key === "block chance" || key === "chance to block") {
+      const m = /\d+(?:\.\d+)?/.exec(val);
+      if (m) block = Number(m[0]);
+    } else if (key === "spirit") {
+      const m = /\d+/.exec(val);
+      if (m) spirit = Number(m[0]);
+    }
+  }
+
+  const metrics: TradeItemMetrics = {};
+  if (aps !== undefined && aps > 0) {
+    metrics.aps = round1(aps) === aps ? aps : Math.round(aps * 100) / 100;
+    if (physAvg > 0) metrics.pdps = round1(physAvg * aps);
+    if (eleAvg > 0) metrics.edps = round1(eleAvg * aps);
+    const totalAvg = physAvg + eleAvg + chaosAvg;
+    if (totalAvg > 0) metrics.dps = round1(totalAvg * aps);
+  }
+  if (crit !== undefined) metrics.crit = crit;
+  if (armour !== undefined) metrics.armour = armour;
+  if (evasion !== undefined) metrics.evasion = evasion;
+  if (es !== undefined) metrics.es = es;
+  if (block !== undefined) metrics.block = block;
+  if (spirit !== undefined) metrics.spirit = spirit;
+
+  return Object.keys(metrics).length > 0 ? metrics : undefined;
+}
+
+function extractGggItemMetrics(props: GggItemProperty[] | undefined): TradeItemMetrics | undefined {
+  if (!Array.isArray(props) || props.length === 0) return undefined;
+  const lines: string[] = [];
+  for (const p of props) {
+    if (!p?.name || !Array.isArray(p.values) || p.values.length === 0) continue;
+    const vals = p.values
+      .map((pair) => (pair?.[0] !== undefined ? String(pair[0]) : ""))
+      .filter(Boolean)
+      .join(", ");
+    if (vals) lines.push(`${p.name}: ${vals}`);
+  }
+  return parseItemMetricsFromLines(lines);
+}
+
 function normalizeGggItem(item: GggItem, slot: string): CharacterItem {
   const frameRarity =
     typeof item.frameType === "number" ? FRAME_TO_RARITY[item.frameType] : undefined;
   const rarity = String(item.rarity ?? "").trim().toUpperCase() || frameRarity || "NORMAL";
   const baseType = String(item.baseType ?? item.typeLine ?? "").trim() || "Unknown Base";
   const name = item.name ? String(item.name).trim() || null : null;
+  const metrics = extractGggItemMetrics(item.properties);
 
   return {
     slot,
@@ -221,6 +336,7 @@ function normalizeGggItem(item: GggItem, slot: string): CharacterItem {
     craftedMods: Array.isArray(item.craftedMods) ? item.craftedMods.map(String) : [],
     fracturedMods: Array.isArray(item.fracturedMods) ? item.fracturedMods.map(String) : [],
     corrupted: Boolean(item.corrupted),
+    ...(metrics ? { metrics } : {}),
   };
 }
 
@@ -358,7 +474,7 @@ function interpolateModRange(rawLine: string): {
 }
 
 const XML_ITEM_SKIP_RE =
-  /^(Unique ID|Crafted|Prefix|Suffix|Sockets|Energy Shield|Armour|Evasion|Ward|Charm Slots|Catalyst|CatalystQuality|Selected Variant|Variant|Has Alt Variant|Has Alt Variant Two|League|Source|Note|Radius|Limited to|Quality|Item Level|LevelReq|Implicits|Shaper Item|Elder Item|Fractured Item|Synthesised Item|Mirrored|Unidentified|Requirements|Level|Str|Dex|Int|Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|Reload Time):/i;
+  /^(Unique ID|Base Type Id|Crafted|Prefix|Suffix|Sockets|Energy Shield|Armour|Evasion|Ward|Charm Slots|Catalyst|CatalystQuality|Selected Variant|Variant|Has Alt Variant|Has Alt Variant Two|League|Source|Note|Radius|Limited to|Quality|Item Level|LevelReq|Implicits|Shaper Item|Elder Item|Fractured Item|Synthesised Item|Mirrored|Unidentified|Requirements|Level|Str|Dex|Int|Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|Reload Time|Block chance|Chance to Block|Spirit):/i;
 
 function parseXmlItemBlock(rawBlock: string, slot: string): CharacterItem {
   const withoutTags = rawBlock.replace(/<ModRange[^>]*\/>/g, "");
@@ -449,6 +565,8 @@ function parseXmlItemBlock(rawBlock: string, slot: string): CharacterItem {
     baseType = titleLines[0] ?? "Unknown Base";
   }
 
+  const metrics = parseItemMetricsFromLines(lines);
+
   return {
     slot,
     name,
@@ -464,6 +582,7 @@ function parseXmlItemBlock(rawBlock: string, slot: string): CharacterItem {
     craftedMods,
     fracturedMods,
     corrupted,
+    ...(metrics ? { metrics } : {}),
   };
 }
 
@@ -766,10 +885,30 @@ export function summarizeModLines(mods: string[]): ItemStatSummary {
   return sum;
 }
 
+const KEYSTONE_NOTES: Readonly<Record<string, string>> = {
+  "Chaos Inoculation":
+    "Keystone Chaos Inoculation allocated: immune to Chaos damage (Chaos Resistance is irrelevant).",
+  "Iron Reflexes":
+    "Keystone Iron Reflexes allocated: Evasion Rating converts to Armour.",
+  "Giant's Blood":
+    "Keystone Giant's Blood allocated: Two-Handed melee weapons can be wielded in one hand (triples attribute requirements).",
+  "Mind over Matter":
+    "Keystone Mind over Matter allocated: all damage is taken from Mana before Life (Mana recovery is defensive EHP).",
+  "Eldritch Battery":
+    "Keystone Eldritch Battery allocated: Energy Shield converts to maximum Mana.",
+  "Blood Magic":
+    "Keystone Blood Magic allocated: removes Mana; skills cost Life instead.",
+  "Resolute Technique":
+    "Keystone Resolute Technique allocated: hits cannot be evaded and cannot deal Critical Hits (Crit mods add no DPS).",
+};
+
 /**
- * Pure local analysis of a CharacterBuildModel: gear resistance/stat totals, empty slots, and warnings.
+ * Pure local analysis of a CharacterBuildModel: gear resistance/stat totals, empty slots, passives, and warnings.
  */
-export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis {
+export function analyzeCharacterBuild(
+  build: CharacterBuildModel,
+  passiveIndex?: PassiveTreeIndex | null,
+): BuildAnalysis {
   const gearResistances: GearResistances = { fire: 0, cold: 0, lightning: 0, chaos: 0 };
   const gearTotals: GearTotals = {
     flatLife: 0,
@@ -831,6 +970,12 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
     warnings.push(`Empty core slot(s): ${emptySlots.join(", ")}.`);
   }
 
+  const passives =
+    passiveIndex && build.passiveNodeIds.length > 0
+      ? resolvePassiveNodes(build.passiveNodeIds, passiveIndex)
+      : undefined;
+  const allocatedKeystones = new Set((passives?.keystones ?? []).map((k) => k.name));
+
   const eleThreshold = build.level >= 30 ? 75 : 30;
   for (const [label, value] of [
     ["Fire", gearResistances.fire],
@@ -843,7 +988,7 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
       );
     }
   }
-  if (gearResistances.chaos <= 0 && build.level >= 25) {
+  if (gearResistances.chaos <= 0 && build.level >= 25 && !allocatedKeystones.has("Chaos Inoculation")) {
     warnings.push(`Chaos Resistance from gear is +${gearResistances.chaos}%.`);
   }
   if (occupiedSlots.has("Boots") && !bootsHaveMoveSpeed) {
@@ -930,6 +1075,10 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
       "Snapshot includes pre-computed PlayerStat values embedded in the imported XML/share-code build.",
     );
   }
+  for (const ks of passives?.keystones ?? []) {
+    const note = KEYSTONE_NOTES[ks.name];
+    if (note) notes.push(note);
+  }
 
   return {
     gearResistances,
@@ -938,6 +1087,7 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
     slotHighlights,
     warnings,
     notes,
+    ...(passives ? { passives } : {}),
   };
 }
 
@@ -1041,6 +1191,33 @@ export function formatBuildAnalysisMarkdown(
         .map((g) => `${g.name} (Lv ${g.level}${g.quality > 0 ? ` Q${g.quality}%` : ""}${g.enabled ? "" : ", off"})`)
         .join(" + ");
       lines.push(`- ${prefix}${gemText}`);
+    }
+  }
+
+  if (
+    analysis.passives &&
+    (analysis.passives.keystones.length > 0 ||
+      analysis.passives.ascendancyNotables.length > 0 ||
+      analysis.passives.notables.length > 0)
+  ) {
+    lines.push("", "#### Keystones & Notables");
+    if (analysis.passives.keystones.length > 0) {
+      for (const ks of analysis.passives.keystones) {
+        const desc = ks.stats.length > 0 ? ` — ${ks.stats.slice(0, 2).join("; ")}` : "";
+        lines.push(`- **Keystone: ${ks.name}**${desc}`);
+      }
+    }
+    if (analysis.passives.ascendancyNotables.length > 0) {
+      lines.push(
+        `- **Ascendancy**: ${analysis.passives.ascendancyNotables.map((n) => n.name).join(", ")}`,
+      );
+    }
+    if (analysis.passives.notables.length > 0) {
+      const shown = analysis.passives.notables.slice(0, 12).map((n) => n.name);
+      const extra = analysis.passives.notables.length - shown.length;
+      lines.push(
+        `- **Notables (${analysis.passives.notables.length})**: ${shown.join(", ")}${extra > 0 ? ` (+${extra} more)` : ""}`,
+      );
     }
   }
 

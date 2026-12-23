@@ -80,6 +80,7 @@ export function loadConfig(repoRoot: string = DEFAULT_REPO_ROOT): CompanionConfi
     runtimeDir,
     cacheDir: path.join(runtimeDir, "cache"),
     charactersDir: path.join(runtimeDir, "characters"),
+    historyDir: path.join(runtimeDir, "history"),
     oauthTokenPath: path.join(runtimeDir, ".poe2-oauth.json"),
     liveStatePath: path.join(runtimeDir, "live-state.json"),
     syncStatePath: path.join(runtimeDir, "sync-state.json"),

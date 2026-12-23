@@ -90,6 +90,52 @@ test("parseClipboardItemText parses PoE 2 rare item dump", () => {
   assert.ok(!parsed.explicits.includes("Corrupted"));
 });
 
+test("parseClipboardItemText extracts weapon DPS and shield defence metrics", () => {
+  const maceDump = [
+    "Item Class: Two Hand Maces",
+    "Rarity: Rare",
+    "Skull Breaker",
+    "Anvil Maul",
+    "--------",
+    "Quality: +20% (augmented)",
+    "Physical Damage: 120-240 (augmented)",
+    "Elemental Damage: 20-40 (augmented)",
+    "Critical Hit Chance: 6.50%",
+    "Attacks per Second: 1.25",
+    "--------",
+    "Item Level: 70",
+    "--------",
+    "+3 to Level of all Melee Skills",
+  ].join("\n");
+  const mace = parseClipboardItemText(maceDump);
+  assert.equal(mace.isPoeItem, true);
+  if (mace.isPoeItem) {
+    assert.equal(mace.metrics?.pdps, 225);
+    assert.equal(mace.metrics?.edps, 37.5);
+    assert.equal(mace.metrics?.dps, 262.5);
+    assert.equal(mace.metrics?.aps, 1.25);
+    assert.equal(mace.metrics?.crit, 6.5);
+  }
+
+  const shieldDump = [
+    "Item Class: Shields",
+    "Rarity: Rare",
+    "Sorrow Fend",
+    "Blacksteel Tower Shield",
+    "--------",
+    "Block chance: 26%",
+    "Armour: 449 (augmented)",
+    "--------",
+    "+147 to maximum Life",
+  ].join("\n");
+  const shield = parseClipboardItemText(shieldDump);
+  assert.equal(shield.isPoeItem, true);
+  if (shield.isPoeItem) {
+    assert.equal(shield.metrics?.armour, 449);
+    assert.equal(shield.metrics?.block, 26);
+  }
+});
+
 test("parseEnvFile handles export, quotes, comments, and invalid keys", () => {
   const parsed = parseEnvFile(
     [

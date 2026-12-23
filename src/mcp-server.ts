@@ -10,6 +10,10 @@ import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
 import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
 import {
+  formatBuildHistoryMarkdown,
+  readBuildHistory,
+} from "./history.ts";
+import {
   formatLootFilterMarkdown,
   inspectLootFilter,
   readWindowsClipboardItem,
@@ -18,9 +22,11 @@ import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
   VALID_BUILD_SYNC_SOURCES,
   buildUnifiedSnapshot,
+  formatCharacterListMarkdown,
   formatSnapshotMarkdown,
   getProvidersStatus,
-  readActiveBuild,
+  listAvailableCharacters,
+  loadActiveBuildWithPassives,
   syncCharacter,
 } from "./sync.ts";
 import {
@@ -30,15 +36,24 @@ import {
   searchTradeItems,
   searchTradeStats,
 } from "./trade.ts";
+import { findBuildUpgrades, formatUpgradeSearchMarkdown } from "./upgrades.ts";
 import type {
   BuildSyncSource,
   CompanionConfig,
   TradeListingStatus,
   TradeSortField,
   TradeStatFilterInput,
+  UpgradeFocus,
 } from "./types.ts";
 
 const PROTOCOL_VERSION = "2024-11-05";
+const VALID_UPGRADE_FOCUS: ReadonlySet<UpgradeFocus> = new Set([
+  "auto",
+  "resistances",
+  "life",
+  "es",
+  "dps",
+]);
 
 type JsonRpcId = string | number | null;
 
@@ -149,6 +164,13 @@ const RESOURCES: McpResourceDefinition[] = [
     name: "Session & Map Run Analytics",
     description:
       "Local zone/map session telemetry parsed from LatestClient.txt/Client.txt (durations, hideout %, deaths, level-ups, whispers) with 0 network calls.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "poe2://build-history",
+    name: "Build Progression History",
+    description:
+      "Timestamped character snapshots and latest upgrade diff from .runtime/history/ (0 network calls).",
     mimeType: "application/json",
   },
 ];
@@ -374,6 +396,62 @@ const TOOLS: McpToolDefinition[] = [
     },
   },
   {
+    name: "find_upgrades",
+    description:
+      "Build-aware Trade2 upgrade finder: reads active-build.json gaps, level/attribute caps, and keystones (CI, Iron Reflexes), runs Official Trade2 search (with relaxed fallback), and ranks the TOP 3 upgrades by net build utility.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slot: {
+          type: "string",
+          description: "Optional target slot (e.g. Boots, Helmet, Body Armour, Gloves, Belt, Amulet, Ring, Weapon 1). Auto-selects the weakest/empty slot if omitted.",
+        },
+        focus: {
+          type: "string",
+          enum: ["auto", "resistances", "life", "es", "dps"],
+          default: "auto",
+        },
+        maxPrice: { type: "number" },
+        priceCurrency: {
+          type: "string",
+          description: "Currency ('any'/omitted for relative pricing, or 'exalted', 'chaos', 'divine').",
+        },
+        status: { type: "string", enum: ["securable", "available", "online"], default: "securable" },
+        league: { type: "string" },
+        limit: { type: "number", default: 3 },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_build_history",
+    description:
+      "Read timestamped character progression snapshots and the latest upgrade diff (Lv, passives, Life, DPS, resistances, changed slots, added/removed Keystones) from .runtime/history/ (0 network calls).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        charName: { type: "string" },
+        limit: { type: "number", default: 10 },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_characters",
+    description:
+      "List discovered PoE 2 characters across active-build.json, Client.txt, local XML exports, history, and optionally live GGG OAuth GET /character/poe2.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeGggOAuth: { type: "boolean", default: false },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "draft_ggg_oauth_request",
     description:
       "Generate a ready-to-send email draft for oauth@grindinggear.com requesting an OAuth 2.1 Public Client (PKCE) for the free, open-source, standalone PoE2 AI Companion tool.",
@@ -425,6 +503,13 @@ function asTradeSort(value: unknown): TradeSortField | undefined {
     return value as TradeSortField;
   }
   return undefined;
+}
+
+function asUpgradeFocus(value: unknown): UpgradeFocus {
+  if (typeof value === "string" && VALID_UPGRADE_FOCUS.has(value as UpgradeFocus)) {
+    return value as UpgradeFocus;
+  }
+  return "auto";
 }
 
 function asStatFilters(value: unknown): TradeStatFilterInput[] {
@@ -491,7 +576,7 @@ async function callTool(
       };
     }
     case "analyze_character_build": {
-      let active = readActiveBuild(config);
+      let active = await loadActiveBuildWithPassives(config);
       if (!active && asBoolean(args.syncIfMissing, true)) {
         const synced = await syncCharacter(config, { source: "auto" });
         if (!synced.ok) {
@@ -620,6 +705,43 @@ async function callTool(
         isError: false,
       };
     }
+    case "find_upgrades": {
+      const res = await findBuildUpgrades(config, {
+        slot: asString(args.slot),
+        focus: asUpgradeFocus(args.focus),
+        maxPrice: asNumber(args.maxPrice),
+        priceCurrency: asString(args.priceCurrency),
+        status: asTradeStatus(args.status),
+        league: asString(args.league),
+        limit: asNumber(args.limit) ?? 3,
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(res, null, 2)
+          : formatUpgradeSearchMarkdown(res);
+      return { content: [{ type: "text", text }], isError: !res.ok };
+    }
+    case "get_build_history": {
+      const report = readBuildHistory(config, {
+        charName: asString(args.charName) || null,
+        limit: asNumber(args.limit) ?? 10,
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(report, null, 2)
+          : formatBuildHistoryMarkdown(report);
+      return { content: [{ type: "text", text }], isError: !report.ok };
+    }
+    case "list_characters": {
+      const report = await listAvailableCharacters(config, {
+        includeGggOAuth: asBoolean(args.includeGggOAuth, false),
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(report, null, 2)
+          : formatCharacterListMarkdown(report);
+      return { content: [{ type: "text", text }], isError: false };
+    }
     case "draft_ggg_oauth_request": {
       const draft = draftOAuthRequestEmail({
         appName: asString(args.appName) || "PoE2 AI Companion",
@@ -653,7 +775,7 @@ async function readResource(
   }
 
   if (uri === "poe2://active-build" || uri === "poe2://active-build.json") {
-    let active = readActiveBuild(config);
+    let active = await loadActiveBuildWithPassives(config);
     if (!active) {
       const localOnly = await syncCharacter(config, { source: "local-xml" });
       if (localOnly.ok) {
@@ -693,6 +815,13 @@ async function readResource(
     };
   }
 
+  if (uri === "poe2://build-history") {
+    const report = readBuildHistory(config);
+    return {
+      contents: [{ uri, mimeType: "application/json", text: JSON.stringify(report, null, 2) }],
+    };
+  }
+
   return null;
 }
 
@@ -712,7 +841,7 @@ function getPromptMessages(
             role: "user",
             content: {
               type: "text",
-              text: `Read \`poe2://active-build\` (0 network calls), identify the character's lowest resistances and any empty core slots, then call \`search_trade_items\` (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}") respecting the character's level and attribute caps. Summarize the best upgrades with clickable Trade2 links.`,
+              text: `Read \`poe2://active-build\` (0 network calls), identify the character's lowest resistances and any empty core slots, then call \`find_upgrades\` (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}", focus: "resistances", limit: 3). Summarize the TOP 3 upgrades with clickable Trade2 links.`,
             },
           },
         ],
@@ -754,7 +883,7 @@ function getPromptMessages(
             role: "user",
             content: {
               type: "text",
-              text: `Read \`poe2://active-build\`, inspect my current **${slot}** slot and weakest build stats, then call \`search_trade_items\` for category "${slot}" (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}") matching my level/attributes. Explain the trade-offs honestly.`,
+              text: `Read \`poe2://active-build\`, inspect my current **${slot}** slot and weakest build stats, then call \`find_upgrades\` for slot "${slot}" (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}", limit: 3). Explain the TOP 3 trade-offs honestly.`,
             },
           },
         ],
@@ -782,7 +911,7 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
           resources: { subscribe: false, listChanged: false },
           prompts: { listChanged: false },
         },
-        serverInfo: { name: "poe2-companion", version: "0.3.0" },
+        serverInfo: { name: "poe2-companion", version: "0.4.0" },
       });
       return;
     }
