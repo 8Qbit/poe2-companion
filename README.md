@@ -35,7 +35,7 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 ### MCP Tools (`poe2_companion`)
 | Tool | Description |
 |---|---|
-| `get_live_game_state` | Unified live snapshot: active character/zone/deaths/whispers from `LatestClient.txt`/`Client.txt`, loot filter, active Trade2 leagues, live `poe.ninja` economy & meta, and active build summary. |
+| `get_live_game_state` | Unified live snapshot: active character/zone/deaths/whispers from `LatestClient.txt`/`Client.txt`, loot filter, active Trade2 leagues, live `poe.ninja` economy & meta, and active build summary. Supports `cacheOnly: true` for guaranteed 0-network reads. |
 | `sync_active_character` | Syncs the active character natively from `ggg-oauth` (when configured), an optional local `.xml` export, or a build share code on the Windows clipboard. |
 | `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, empty core slots, warnings, equipped items, and skill groups. |
 | `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters, level/attribute caps, price cap, and returns affordable listings + a clickable Trade2 URL. |
@@ -45,10 +45,30 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 | `get_companion_status` | Reports readiness of all local, Trade2, Wiki, public API, and OAuth providers. |
 | `draft_ggg_oauth_request` | Generates a ready-to-send `oauth@grindinggear.com` Public Client registration email draft. |
 
+### MCP Resources (`poe2://`, 0 network calls)
+| URI | MIME Type | Description |
+|---|---|---|
+| `poe2://live-state` | `application/json` | Cache-first live snapshot (fresh `LatestClient.txt`/`Client.txt`, game config, locally cached economy/meta/leagues, and active build summary — strictly 0 HTTP requests). |
+| `poe2://active-build` | `text/markdown` | Native Markdown build analysis read straight from `.runtime/active-build.json`. |
+| `poe2://active-build.json` | `application/json` | Full structured character model & analysis JSON from `.runtime/active-build.json`. |
+| `poe2://status` | `application/json` | Provider readiness plus local disk cache inventory (entry keys, ages, and byte sizes). |
+
+### Local Disk Caching (`.runtime/`)
+| File / Cache Key | TTL | Purpose |
+|---|---|---|
+| `.runtime/active-build.json` | Persistent until next sync | Parsed character model + resistance/stat totals, empty slots, and warnings. |
+| `.runtime/live-state.json` | Updated on snapshot/watch | Latest unified live snapshot JSON. |
+| `.runtime/cache/economy_<league>.json` | 5 min (stale served if offline/`cacheOnly`) | `poe.ninja` live currency exchange rates. |
+| `.runtime/cache/poeninja_build_index_state.json` | 15 min | `poe.ninja` ladder class distribution. |
+| `.runtime/cache/trade2_leagues.json` | 30 min | Official `/api/trade2/data/leagues` list. |
+| `.runtime/cache/wiki_*.json` | 1 hour | `poe2wiki.net` search results and extracts. |
+| `.runtime/cache/trade2_stats.json` | 24 hours | Official `/api/trade2/data/stats` stat definitions. |
+
 ## CLI Usage
 ```bash
-# Unified live game state snapshot (+ sync active character)
+# Unified live game state snapshot (+ sync active character, or offline cache-only)
 ./tools/poe2-state snapshot --sync
+./tools/poe2-state snapshot --cache-only
 
 # Analyze active character build (gear resistances, gaps, skills)
 ./tools/poe2-state analyze

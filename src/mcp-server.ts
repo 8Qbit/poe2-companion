@@ -54,6 +54,44 @@ interface McpToolCallResult {
   isError: boolean;
 }
 
+interface McpResourceDefinition {
+  uri: string;
+  name: string;
+  description: string;
+  mimeType: string;
+}
+
+const RESOURCES: McpResourceDefinition[] = [
+  {
+    uri: "poe2://live-state",
+    name: "PoE 2 Live Game State (Cache-First)",
+    description:
+      "Cache-first local PoE 2 snapshot combining fresh LatestClient.txt/Client.txt telemetry, game config, locally cached economy/meta/leagues, and active build summary with 0 network calls.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "poe2://active-build",
+    name: "Active Character Build Analysis (Markdown)",
+    description:
+      "Native Markdown build analysis from .runtime/active-build.json (gear resistances, flat totals, empty slots, warnings, equipped items, skills) with 0 network calls.",
+    mimeType: "text/markdown",
+  },
+  {
+    uri: "poe2://active-build.json",
+    name: "Active Character Build Analysis (JSON)",
+    description:
+      "Full structured character build model and analysis from .runtime/active-build.json with 0 network calls.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "poe2://status",
+    name: "Companion Status & Local Cache Inventory",
+    description:
+      "Readiness of standalone local, Trade2, Wiki, public API, and OAuth providers plus cached disk files with ages and sizes (0 network calls).",
+    mimeType: "application/json",
+  },
+];
+
 const TOOLS: McpToolDefinition[] = [
   {
     name: "get_live_game_state",
@@ -68,6 +106,11 @@ const TOOLS: McpToolDefinition[] = [
         syncBuild: { type: "boolean", default: false },
         charName: { type: "string" },
         forceApi: { type: "boolean", default: false },
+        cacheOnly: {
+          type: "boolean",
+          default: false,
+          description: "Serve economy/meta/leagues strictly from local disk cache (0 network calls).",
+        },
         format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
       },
       additionalProperties: false,
@@ -283,6 +326,7 @@ async function callTool(
         syncBuild: asBoolean(args.syncBuild, false),
         charName: asString(args.charName) || null,
         forceApi: asBoolean(args.forceApi, false),
+        cacheOnly: asBoolean(args.cacheOnly, false),
       });
       const text =
         asString(args.format) === "json"
@@ -395,6 +439,61 @@ async function callTool(
   }
 }
 
+async function readResource(
+  config: CompanionConfig,
+  uri: string | undefined,
+): Promise<{ contents: Array<{ uri: string; mimeType: string; text: string }> } | null> {
+  if (uri === "poe2://live-state") {
+    const snapshot = await buildUnifiedSnapshot(config, {
+      includeEconomy: true,
+      includeBuild: true,
+      syncBuild: false,
+      cacheOnly: true,
+    });
+    return {
+      contents: [
+        { uri, mimeType: "application/json", text: JSON.stringify(snapshot, null, 2) },
+      ],
+    };
+  }
+
+  if (uri === "poe2://active-build" || uri === "poe2://active-build.json") {
+    let active = readActiveBuild(config);
+    if (!active) {
+      const localOnly = await syncCharacter(config, { source: "local-xml" });
+      if (localOnly.ok) {
+        active = {
+          build: localOnly.build,
+          analysis: localOnly.analysis,
+          sourceRef: localOnly.sourceRef,
+          syncedAt: localOnly.syncedAt,
+        };
+      }
+    }
+    if (uri === "poe2://active-build") {
+      const text = active
+        ? formatBuildAnalysisMarkdown(active.build, active.analysis)
+        : "No active build synced yet. Call `sync_active_character` (clipboard, local-xml, or ggg-oauth) first.";
+      return { contents: [{ uri, mimeType: "text/markdown", text }] };
+    }
+    const payload = active
+      ? { ok: true, ...active }
+      : { ok: false, error: "No active build synced yet." };
+    return {
+      contents: [{ uri, mimeType: "application/json", text: JSON.stringify(payload, null, 2) }],
+    };
+  }
+
+  if (uri === "poe2://status") {
+    const status = getProvidersStatus(config);
+    return {
+      contents: [{ uri, mimeType: "application/json", text: JSON.stringify(status, null, 2) }],
+    };
+  }
+
+  return null;
+}
+
 async function handleRequest(msg: JsonRpcRequest): Promise<void> {
   const { id, method, params } = msg;
   if (method === "notifications/initialized" || method === "notifications/cancelled") {
@@ -407,7 +506,10 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
     if (method === "initialize") {
       sendResult(id, {
         protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: {} },
+        capabilities: {
+          tools: {},
+          resources: { subscribe: false, listChanged: false },
+        },
         serverInfo: { name: "poe2-companion", version: "0.3.0" },
       });
       return;
@@ -426,6 +528,21 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
       const config = loadConfig();
       const out = await callTool(config, toolName, toolArgs);
       sendResult(id, out);
+      return;
+    }
+    if (method === "resources/list") {
+      sendResult(id, { resources: RESOURCES });
+      return;
+    }
+    if (method === "resources/read") {
+      const uri = asString(params?.uri);
+      const config = loadConfig();
+      const result = await readResource(config, uri);
+      if (!result) {
+        sendError(id, -32002, `Resource not found: ${String(uri)}`);
+        return;
+      }
+      sendResult(id, result);
       return;
     }
     sendError(id, -32601, `Method not found: ${String(method)}`);

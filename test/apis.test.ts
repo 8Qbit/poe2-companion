@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import zlib from "node:zlib";
 import test from "node:test";
 import {
@@ -6,6 +9,8 @@ import {
   buildOAuthUserAgent,
   clearRateLimitState,
   draftOAuthRequestEmail,
+  fetchJsonCached,
+  listCacheEntries,
   parseRateLimitHeaders,
   recordRateLimit,
 } from "../src/apis.ts";
@@ -219,4 +224,61 @@ test("trade helpers resolve category aliases, rank stats, normalize PoE 2 mod ob
     },
     sort: { price: "asc" },
   });
+});
+
+test("fetchJsonCached cacheOnly returns cache_miss, cache, or stale_cache without network calls and listCacheEntries inspects disk cache", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "poe2-cache-test-"));
+  try {
+    const cfg = { cacheDir: tmpDir };
+    const miss = await fetchJsonCached<{ ok: boolean }>(
+      cfg,
+      "missing_key",
+      "https://invalid.example.test/never-called",
+      60_000,
+      { cacheOnly: true },
+    );
+    assert.equal(miss.ok, false);
+    assert.equal(miss.source, "cache_miss");
+
+    // Write fresh cache entry.
+    fs.writeFileSync(
+      path.join(tmpDir, "fresh_key.json"),
+      JSON.stringify({ fetchedAt: Date.now(), data: { value: 1 } }),
+      "utf8",
+    );
+    const hit = await fetchJsonCached<{ value: number }>(
+      cfg,
+      "fresh_key",
+      "https://invalid.example.test/never-called",
+      60_000,
+      { cacheOnly: true },
+    );
+    assert.equal(hit.ok, true);
+    assert.equal(hit.source, "cache");
+    assert.equal(hit.data.value, 1);
+
+    // Write stale cache entry.
+    fs.writeFileSync(
+      path.join(tmpDir, "stale_key.json"),
+      JSON.stringify({ fetchedAt: Date.now() - 120_000, data: { value: 2 } }),
+      "utf8",
+    );
+    const stale = await fetchJsonCached<{ value: number }>(
+      cfg,
+      "stale_key",
+      "https://invalid.example.test/never-called",
+      60_000,
+      { cacheOnly: true },
+    );
+    assert.equal(stale.ok, true);
+    assert.equal(stale.source, "stale_cache");
+    assert.equal(stale.data.value, 2);
+
+    const listed = listCacheEntries(cfg);
+    assert.equal(listed.length, 2);
+    assert.equal(listed[0]?.key, "fresh_key");
+    assert.equal(listed[1]?.key, "stale_key");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -9,7 +9,8 @@ You are an AI gaming companion for **Path of Exile 2** sessions (configured via 
 
 ## Grounding & Verification
 - **Never guess PoE 2 live data, trade listings, or patch numbers** when the standalone **`poe2_companion`** MCP server (`dist/mcp-server.js`) is available:
-  - Start live session questions with **`get_live_game_state`** (or `./tools/poe2-state snapshot`) for active character/zone/deaths/whispers, loot filter, active leagues, and live `poe.ninja` economy/meta.
+  - Start live session questions with **`get_live_game_state`** (or `./tools/poe2-state snapshot`; pass `cacheOnly: true` / `--cache-only` for 0 network calls) for active character/zone/deaths/whispers, loot filter, active leagues, and live `poe.ninja` economy/meta.
+  - Prefer the 0-network MCP resources when reading cached state: `poe2://live-state`, `poe2://active-build`, `poe2://active-build.json`, and `poe2://status` (includes local disk cache inventory).
   - Use **`analyze_character_build`** / **`sync_active_character`** to inspect equipped gear, summed resistances, flat stats, empty core slots, warnings, and skill groups.
   - Use **`search_trade_items`** and **`search_trade_stats`** to find real affordable upgrades on official `/api/trade2` (always prefer `status: "securable"` and respect level/price constraints, sharing the returned Trade2 URL).
   - Use **`read_windows_clipboard_item`** for `Ctrl+C` in-game item checks and **`lookup_poe2_wiki`** for `poe2wiki.net` mechanics.

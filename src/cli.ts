@@ -109,7 +109,7 @@ function printUsage(): void {
   console.log(`Usage: tools/poe2-state <command> [options]
 
 Commands:
-  snapshot [--json] [--sync] [--clipboard] [--char <name>] [--no-economy] [--force]
+  snapshot [--json] [--sync] [--clipboard] [--char <name>] [--no-economy] [--cache-only|--offline] [--force]
       Unified snapshot from local PoE 2 client + public APIs + active build state.
   sync [--char <name>] [--source auto|ggg-oauth|local-xml|clipboard] [--force] [--json]
       Sync the active character via GGG OAuth, local XML fallback, or Windows clipboard share code.
@@ -392,6 +392,7 @@ async function main(): Promise<void> {
       charName: typeof flags.char === "string" ? flags.char : null,
       forceApi: Boolean(flags.force),
       forceSync: Boolean(flags.force),
+      cacheOnly: Boolean(flags["cache-only"] || flags.offline),
     });
     if (asJson) {
       console.log(JSON.stringify(snapshot, null, 2));

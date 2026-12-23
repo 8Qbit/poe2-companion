@@ -154,22 +154,28 @@ export interface RateLimitInfo {
   retryAfterSec: number | null;
 }
 
-export type CacheSource = "live" | "cache" | "stale_cache" | "error";
+export type CacheSource = "live" | "cache" | "stale_cache" | "cache_miss" | "error";
 
 export type CachedFetchResult<T> =
   | {
       ok: true;
-      source: Exclude<CacheSource, "error">;
+      source: "live" | "cache" | "stale_cache";
       ageSec: number;
       warning?: string;
       data: T;
     }
   | {
       ok: false;
-      source: "error";
+      source: "error" | "cache_miss";
       error: string;
       data: null;
     };
+
+export interface CacheEntrySummary {
+  key: string;
+  ageSec: number;
+  sizeBytes: number;
+}
 
 export interface ActiveLeague {
   id: string;
@@ -179,7 +185,7 @@ export interface ActiveLeague {
 export type ActiveLeaguesResult =
   | {
       ok: true;
-      source: Exclude<CacheSource, "error">;
+      source: "live" | "cache" | "stale_cache";
       ageSec: number;
       warning?: string;
       activeChallengeLeague: string;
@@ -187,7 +193,7 @@ export type ActiveLeaguesResult =
     }
   | {
       ok: false;
-      source: "error";
+      source: "error" | "cache_miss";
       error: string;
       data: null;
     };
@@ -205,7 +211,7 @@ export interface CurrencyLine {
 export type LiveEconomyResult =
   | {
       ok: true;
-      source: Exclude<CacheSource, "error">;
+      source: "live" | "cache" | "stale_cache";
       ageSec: number;
       warning?: string;
       league: string;
@@ -215,7 +221,7 @@ export type LiveEconomyResult =
     }
   | {
       ok: false;
-      source: "error";
+      source: "error" | "cache_miss";
       error: string;
       data: null;
     };
@@ -229,7 +235,7 @@ export interface MetaClassStat {
 export type MetaSnapshotResult =
   | {
       ok: true;
-      source: Exclude<CacheSource, "error">;
+      source: "live" | "cache" | "stale_cache";
       ageSec: number;
       warning?: string;
       leagueName: string;
@@ -254,7 +260,7 @@ export type WikiLookupResult =
   | {
       ok: true;
       query: string;
-      source: Exclude<CacheSource, "error">;
+      source: "live" | "cache" | "stale_cache";
       results: WikiSearchEntry[];
     }
   | {
@@ -652,6 +658,12 @@ export interface ProvidersStatus {
   };
   trade2Api: { ready: boolean; endpoint: string; note: string };
   wikiApi: { ready: boolean; endpoint: string };
+  localCache: {
+    ready: boolean;
+    dir: string;
+    entryCount: number;
+    entries: CacheEntrySummary[];
+  };
   publicApis: { ready: boolean; endpoints: string[] };
 }
 
@@ -689,4 +701,5 @@ export interface BuildSnapshotOptions {
   charName?: string | null;
   forceApi?: boolean;
   forceSync?: boolean;
+  cacheOnly?: boolean;
 }

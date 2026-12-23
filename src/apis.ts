@@ -5,6 +5,7 @@ import path from "node:path";
 import type {
   ActiveLeague,
   ActiveLeaguesResult,
+  CacheEntrySummary,
   CachedFetchResult,
   CompanionConfig,
   CurrencyLine,
@@ -238,16 +239,75 @@ function writeCache<T>(config: Pick<CompanionConfig, "cacheDir">, key: string, d
   fs.renameSync(tmp, file);
 }
 
+export function listCacheEntries(
+  config: Pick<CompanionConfig, "cacheDir">,
+): CacheEntrySummary[] {
+  if (!fs.existsSync(config.cacheDir)) return [];
+  let names: string[];
+  try {
+    names = fs.readdirSync(config.cacheDir).filter((f) => f.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  const entries: CacheEntrySummary[] = [];
+  for (const fileName of names) {
+    const fullPath = path.join(config.cacheDir, fileName);
+    try {
+      const stat = fs.statSync(fullPath);
+      let fetchedAt = stat.mtimeMs;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fullPath, "utf8")) as { fetchedAt?: unknown };
+        if (typeof parsed.fetchedAt === "number" && Number.isFinite(parsed.fetchedAt)) {
+          fetchedAt = parsed.fetchedAt;
+        }
+      } catch {
+        // Fall back to file mtime if entry JSON is unreadable.
+      }
+      entries.push({
+        key: fileName.slice(0, -".json".length),
+        ageSec: Math.max(0, Math.round((Date.now() - fetchedAt) / 1000)),
+        sizeBytes: stat.size,
+      });
+    } catch {
+      // Ignore transient file errors.
+    }
+  }
+  entries.sort((a, b) => a.ageSec - b.ageSec);
+  return entries.slice(0, 30);
+}
+
 export async function fetchJsonCached<T>(
   config: Pick<CompanionConfig, "cacheDir">,
   key: string,
   url: string,
   ttlMs: number,
-  { force = false, headers = {} }: { force?: boolean; headers?: Record<string, string> } = {},
+  {
+    force = false,
+    cacheOnly = false,
+    headers = {},
+  }: { force?: boolean; cacheOnly?: boolean; headers?: Record<string, string> } = {},
 ): Promise<CachedFetchResult<T>> {
   const existing = readCache<T>(config, key, ttlMs);
   if (!force && existing && existing.fresh) {
     return { ok: true, source: "cache", ageSec: existing.ageSec, data: existing.data };
+  }
+
+  if (cacheOnly) {
+    if (existing) {
+      return {
+        ok: true,
+        source: "stale_cache",
+        ageSec: existing.ageSec,
+        warning: "Serving stale local cache (cacheOnly=true)",
+        data: existing.data,
+      };
+    }
+    return {
+      ok: false,
+      source: "cache_miss",
+      error: "Not cached locally yet (cacheOnly=true)",
+      data: null,
+    };
   }
 
   try {
@@ -288,14 +348,14 @@ export async function fetchJsonCached<T>(
 
 export async function fetchActiveLeagues(
   config: Pick<CompanionConfig, "cacheDir" | "league">,
-  { force = false }: { force?: boolean } = {},
+  { force = false, cacheOnly = false }: { force?: boolean; cacheOnly?: boolean } = {},
 ): Promise<ActiveLeaguesResult> {
   const res = await fetchJsonCached<Trade2LeaguesApiResponse>(
     config,
     "trade2_leagues",
     "https://www.pathofexile.com/api/trade2/data/leagues",
     30 * 60 * 1000,
-    { force },
+    { force, cacheOnly },
   );
   if (!res.ok) return res;
   const leagues: ActiveLeague[] = Array.isArray(res.data?.result)
@@ -319,7 +379,11 @@ export async function fetchActiveLeagues(
 
 export async function fetchLiveEconomy(
   config: Pick<CompanionConfig, "cacheDir" | "league">,
-  { league, force = false }: { league?: string; force?: boolean } = {},
+  {
+    league,
+    force = false,
+    cacheOnly = false,
+  }: { league?: string; force?: boolean; cacheOnly?: boolean } = {},
 ): Promise<LiveEconomyResult> {
   const targetLeague = league || config.league;
   const url = `https://poe.ninja/poe2/api/economy/exchange/current/overview?league=${encodeURIComponent(targetLeague)}&type=Currency`;
@@ -328,7 +392,7 @@ export async function fetchLiveEconomy(
     `economy_${targetLeague}`,
     url,
     5 * 60 * 1000,
-    { force },
+    { force, cacheOnly },
   );
   if (!res.ok) return res;
 
@@ -365,7 +429,11 @@ export async function fetchLiveEconomy(
 
 export async function fetchMetaSnapshot(
   config: Pick<CompanionConfig, "cacheDir" | "league">,
-  { league, force = false }: { league?: string; force?: boolean } = {},
+  {
+    league,
+    force = false,
+    cacheOnly = false,
+  }: { league?: string; force?: boolean; cacheOnly?: boolean } = {},
 ): Promise<MetaSnapshotResult> {
   const targetLeague = league || config.league;
   const res = await fetchJsonCached<PoeNinjaBuildIndexApiResponse>(
@@ -373,7 +441,7 @@ export async function fetchMetaSnapshot(
     "poeninja_build_index_state",
     "https://poe.ninja/poe2/api/data/build-index-state",
     15 * 60 * 1000,
-    { force },
+    { force, cacheOnly },
   );
   if (!res.ok) return res;
   const list = Array.isArray(res.data?.leagueBuilds) ? res.data.leagueBuilds : [];

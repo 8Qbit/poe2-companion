@@ -7,6 +7,7 @@ import {
   fetchLiveEconomy,
   fetchMetaSnapshot,
   getOAuthStatus,
+  listCacheEntries,
 } from "./apis.ts";
 import {
   analyzeCharacterBuild,
@@ -170,6 +171,7 @@ export function getProvidersStatus(config: CompanionConfig): ProvidersStatus {
   const latestXml = xmlBuilds[0];
   const oauth = getOAuthStatus(config);
 
+  const cacheEntries = listCacheEntries(config);
   return {
     localClientLog: {
       ready: latestExists || fullExists,
@@ -212,6 +214,12 @@ export function getProvidersStatus(config: CompanionConfig): ProvidersStatus {
     wikiApi: {
       ready: true,
       endpoint: "https://www.poe2wiki.net/w/api.php",
+    },
+    localCache: {
+      ready: cacheEntries.length > 0,
+      dir: config.cacheDir,
+      entryCount: cacheEntries.length,
+      entries: cacheEntries,
     },
     publicApis: {
       ready: true,
@@ -514,6 +522,7 @@ export async function buildUnifiedSnapshot(
     charName = null,
     forceApi = false,
     forceSync = false,
+    cacheOnly = false,
   }: BuildSnapshotOptions = {},
 ): Promise<UnifiedSnapshot> {
   const localLog = readLocalClientLog(config);
@@ -538,9 +547,9 @@ export async function buildUnifiedSnapshot(
 
   if (includeEconomy) {
     const [leagues, economy, meta] = await Promise.all([
-      fetchActiveLeagues(config, { force: forceApi }),
-      fetchLiveEconomy(config, { league: config.league, force: forceApi }),
-      fetchMetaSnapshot(config, { league: config.league, force: forceApi }),
+      fetchActiveLeagues(config, { force: forceApi, cacheOnly }),
+      fetchLiveEconomy(config, { league: config.league, force: forceApi, cacheOnly }),
+      fetchMetaSnapshot(config, { league: config.league, force: forceApi, cacheOnly }),
     ]);
     snapshot.publicApis = { leagues, economy, meta };
   }
