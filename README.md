@@ -32,6 +32,38 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 }
 ```
 
+#### Windows MCP Clients Connecting to a WSL Install (Recommended for WSL users)
+No Docker needed — Windows clients (Claude Desktop, Cursor, Windsurf, etc.) can invoke the WSL Node server directly via `wsl.exe`, sharing the exact same `.env`, `.runtime/` cache/history, `Client.txt`, and Windows clipboard:
+
+```json
+{
+  "mcpServers": {
+    "poe2_companion": {
+      "command": "wsl.exe",
+      "args": [
+        "-e",
+        "/absolute/path/to/node22",
+        "/home/<user>/poe2-companion/dist/mcp-server.js"
+      ]
+    }
+  }
+}
+```
+
+#### Native Windows (Node.js >= 22.18)
+On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Program Files (x86)\Steam\steamapps\common\Path of Exile 2` and `%USERPROFILE%\Documents\My Games\Path of Exile 2` (override in `.env` if your Steam library is on another drive):
+
+```json
+{
+  "mcpServers": {
+    "poe2_companion": {
+      "command": "node",
+      "args": ["C:\\path\\to\\poe2-companion\\dist\\mcp-server.js"]
+    }
+  }
+}
+```
+
 ### MCP Tools (`poe2_companion`)
 | Tool | Description |
 |---|---|

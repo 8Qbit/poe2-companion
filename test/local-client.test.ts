@@ -160,6 +160,27 @@ test("loadConfig returns null myGamesDir when WIN_USER is unset and readLocalGam
   assert.equal(gameCfg.configPath, null);
 });
 
+test("loadConfig resolves native Windows default paths when platform is win32", () => {
+  const cfg = loadConfig("/tmp/nonexistent-poe2-companion-win", {
+    platform: "win32",
+    homeDir: "C:\\Users\\Exile",
+  });
+  assert.equal(cfg.gameDir, "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Path of Exile 2");
+  assert.equal(
+    cfg.clientLog,
+    "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Path of Exile 2\\logs\\Client.txt",
+  );
+  assert.equal(
+    cfg.latestClientLog,
+    "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Path of Exile 2\\logs\\LatestClient.txt",
+  );
+  assert.equal(cfg.myGamesDir, "C:\\Users\\Exile\\Documents\\My Games\\Path of Exile 2");
+  assert.equal(
+    cfg.localBuildsDir,
+    "C:\\Users\\Exile\\Documents\\Path of Building (PoE2)\\Builds",
+  );
+});
+
 test("sanitizeFileSegment prevents path traversal", () => {
   assert.equal(sanitizeFileSegment("../../etc/passwd"), "etc_passwd");
   assert.ok(!sanitizeFileSegment("../Hero").includes("/"));

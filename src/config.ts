@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CompanionConfig } from "./types.ts";
@@ -34,7 +35,10 @@ export function parseEnvFile(content: string): Record<string, string> {
   return result;
 }
 
-export function loadConfig(repoRoot: string = DEFAULT_REPO_ROOT): CompanionConfig {
+export function loadConfig(
+  repoRoot: string = DEFAULT_REPO_ROOT,
+  opts?: { platform?: NodeJS.Platform; homeDir?: string },
+): CompanionConfig {
   const envPath = path.join(repoRoot, ".env");
   let fileEnv: Record<string, string> = {};
   try {
@@ -53,25 +57,33 @@ export function loadConfig(repoRoot: string = DEFAULT_REPO_ROOT): CompanionConfi
     return fallback;
   };
 
+  const platform = opts?.platform ?? process.platform;
+  const isWin = platform === "win32";
+  const gamePath = isWin ? path.win32 : path;
+  const homeDir = opts?.homeDir ?? os.homedir();
+
   const winUser = get("WIN_USER", "");
-  const gameDir = get(
-    "POE2_GAME_DIR",
-    "/mnt/c/Program Files (x86)/Steam/steamapps/common/Path of Exile 2",
-  );
-  const clientLog = get("POE2_CLIENT_LOG", path.join(gameDir, "logs", "Client.txt"));
+  const defaultGameDir = isWin
+    ? "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Path of Exile 2"
+    : "/mnt/c/Program Files (x86)/Steam/steamapps/common/Path of Exile 2";
+  const gameDir = get("POE2_GAME_DIR", defaultGameDir);
+  const clientLog = get("POE2_CLIENT_LOG", gamePath.join(gameDir, "logs", "Client.txt"));
   const latestClientLog = get(
     "POE2_LATEST_CLIENT_LOG",
-    path.join(path.dirname(clientLog), "LatestClient.txt"),
+    gamePath.join(gamePath.dirname(clientLog), "LatestClient.txt"),
   );
-  const myGamesDir =
-    get(
-      "POE2_MY_GAMES_DIR",
-      winUser ? `/mnt/c/Users/${winUser}/Documents/My Games/Path of Exile 2` : "",
-    ) || null;
+  const defaultMyGamesDir = isWin
+    ? gamePath.join(homeDir, "Documents", "My Games", "Path of Exile 2")
+    : winUser
+      ? `/mnt/c/Users/${winUser}/Documents/My Games/Path of Exile 2`
+      : "";
+  const myGamesDir = get("POE2_MY_GAMES_DIR", defaultMyGamesDir) || null;
   const repoBuildsDir = path.join(repoRoot, "builds");
-  const defaultBuildsDir = winUser
-    ? `/mnt/c/Users/${winUser}/Documents/Path of Building (PoE2)/Builds`
-    : repoBuildsDir;
+  const defaultBuildsDir = isWin
+    ? gamePath.join(homeDir, "Documents", "Path of Building (PoE2)", "Builds")
+    : winUser
+      ? `/mnt/c/Users/${winUser}/Documents/Path of Building (PoE2)/Builds`
+      : repoBuildsDir;
   const localBuildsDir = get("POE2_BUILDS_DIR", get("POB2_BUILDS_DIR", defaultBuildsDir));
   const runtimeDir = get("POE2_RUNTIME_DIR", path.join(repoRoot, ".runtime"));
 
