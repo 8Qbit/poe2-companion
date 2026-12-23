@@ -41,6 +41,9 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 | `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters, level/attribute caps, price cap, and returns affordable listings + a clickable Trade2 URL. |
 | `search_trade_stats` | Searches cached official Trade2 stat filter definitions (`/api/trade2/data/stats`). |
 | `read_windows_clipboard_item` | Reads and parses a `Ctrl+C` item dump from the Windows clipboard (WSL interop safe). |
+| `evaluate_clipboard_item` | Compares a `Ctrl+C` item directly against the matching equipped slot (resistance/Life/ES/Mana/MS/attribute/Spirit deltas) with optional Trade2 price check (`checkPrice: true`). |
+| `get_session_stats` | Local zone/map session analytics from `LatestClient.txt`/`Client.txt` (combat vs town/hideout %, average run times, deaths, level-ups, whispers — 0 network calls). |
+| `inspect_loot_filter` | Read-only inspection of active loot filter status (account-synced or local `.filter`), load flag, and file age/version hints (0 network calls, never modifies game files). |
 | `lookup_poe2_wiki` | Queries `poe2wiki.net` via the official MediaWiki API (cached locally) for mechanics, gems, uniques, and currencies. |
 | `get_companion_status` | Reports readiness of all local, Trade2, Wiki, public API, and OAuth providers. |
 | `draft_ggg_oauth_request` | Generates a ready-to-send `oauth@grindinggear.com` Public Client registration email draft. |
@@ -52,6 +55,15 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 | `poe2://active-build` | `text/markdown` | Native Markdown build analysis read straight from `.runtime/active-build.json`. |
 | `poe2://active-build.json` | `application/json` | Full structured character model & analysis JSON from `.runtime/active-build.json`. |
 | `poe2://status` | `application/json` | Provider readiness plus local disk cache inventory (entry keys, ages, and byte sizes). |
+| `poe2://session-stats` | `application/json` | Local zone/map session telemetry (combat vs town/hideout %, durations, deaths, level-ups, whispers — 0 network calls). |
+
+### MCP Prompts (Universal Shortcuts)
+| Prompt | Arguments | What it guides the AI to do |
+|---|---|---|
+| `fix-resistances` | `budget?`, `currency?` | Read `poe2://active-build`, find resistance/empty-slot gaps, and search Trade2 within level/attribute caps. |
+| `evaluate-drop` | `checkPrice?` | Run `evaluate_clipboard_item` on the copied `Ctrl+C` item and advise keep/equip/skip. |
+| `session-recap` | — | Summarize `poe2://session-stats` and `poe2://live-state` (clear speed, hideout %, deaths, level-ups). |
+| `upgrade-slot` | `slot`, `budget?`, `currency?` | Analyze a specific slot and search Trade2 for concrete upgrades with trade-offs. |
 
 ### Local Disk Caching (`.runtime/`)
 | File / Cache Key | TTL | Purpose |
@@ -80,9 +92,14 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 ./tools/poe2-state trade-stats "fire resistance"
 ./tools/poe2-state wiki "Fire Resistance"
 
-# Read a Ctrl+C item from Windows clipboard or import a copied build share code
+# Read a Ctrl+C item, compare it to your equipped slot (+ optional Trade2 price check), or import a build share code
 ./tools/poe2-state clipboard
+./tools/poe2-state evaluate --price
 ./tools/poe2-state sync --source clipboard
+
+# Inspect map/zone session stats and loot filter status (read-only, 0 network calls)
+./tools/poe2-state session
+./tools/poe2-state filter
 
 # Check provider status or watch LatestClient.txt continuously
 ./tools/poe2-state status
@@ -101,6 +118,8 @@ src/
   config.ts        # .env loader & portable path resolution
   local-client.ts  # Client.txt tail parser, game config reader, Windows clipboard parser
   character.ts     # Native GGG JSON / XML / share-code parser & build gap analyzer
+  evaluator.ts     # Ctrl+C item evaluator vs equipped build slot (+ optional Trade2 price check)
+  session.ts       # Map/zone session tracker (durations, hideout %, deaths, level-ups)
   apis.ts          # Trade2 leagues, poe.ninja economy/meta, Wiki, GGG OAuth 2.1 + PKCE
   trade.ts         # Official PoE 2 Trade2 stat resolver, search & fetch client
   sync.ts          # Build sync orchestration (ggg-oauth > local-xml, clipboard) & snapshots

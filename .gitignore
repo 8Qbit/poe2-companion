@@ -6,6 +6,8 @@ local.config.json
 *cookies*
 *session*
 *token*
+!src/*.ts
+!test/*.ts
 
 # Dependencies & local runtime state
 node_modules/

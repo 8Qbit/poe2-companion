@@ -12,6 +12,7 @@ import type {
   GggGem,
   GggItem,
   GggItemProperty,
+  ItemStatSummary,
   SlotHighlight,
 } from "./types.ts";
 
@@ -651,23 +652,94 @@ const RE_SPIRIT = /^\+?(\d+) to Spirit$/i;
 const RE_HIGHLIGHT_MOD =
   /Resistance|maximum Life|maximum Energy Shield|maximum Mana|Movement Speed|Spirit|Level of all|extra|more Spell Damage|Trigger|Grants Skill/i;
 
-function addResistance(
-  res: GearResistances,
-  element: string,
-  amount: number,
-): void {
-  const lower = element.toLowerCase();
-  if (lower === "fire") res.fire += amount;
-  else if (lower === "cold") res.cold += amount;
-  else if (lower === "lightning") res.lightning += amount;
-  else if (lower === "chaos") res.chaos += amount;
+function addSummaryAttr(sum: ItemStatSummary, attr: string, amount: number): void {
+  const lower = attr.toLowerCase();
+  if (lower === "strength") sum.strength += amount;
+  else if (lower === "dexterity") sum.dexterity += amount;
+  else if (lower === "intelligence") sum.intelligence += amount;
 }
 
-function addAttribute(totals: GearTotals, attr: string, amount: number): void {
-  const lower = attr.toLowerCase();
-  if (lower === "strength") totals.strength += amount;
-  else if (lower === "dexterity") totals.dexterity += amount;
-  else if (lower === "intelligence") totals.intelligence += amount;
+function addSummaryRes(sum: ItemStatSummary, element: string, amount: number): void {
+  const lower = element.toLowerCase();
+  if (lower === "fire") sum.fireRes += amount;
+  else if (lower === "cold") sum.coldRes += amount;
+  else if (lower === "lightning") sum.lightningRes += amount;
+  else if (lower === "chaos") sum.chaosRes += amount;
+}
+
+/**
+ * Sum core resistance, pool, attribute, movement speed, and spirit stats from raw PoE 2 mod lines.
+ */
+export function summarizeModLines(mods: string[]): ItemStatSummary {
+  const sum: ItemStatSummary = {
+    fireRes: 0,
+    coldRes: 0,
+    lightningRes: 0,
+    chaosRes: 0,
+    flatLife: 0,
+    flatEnergyShield: 0,
+    flatMana: 0,
+    strength: 0,
+    dexterity: 0,
+    intelligence: 0,
+    movementSpeed: 0,
+    spirit: 0,
+  };
+  for (const mod of mods) {
+    let m: RegExpExecArray | null;
+    if ((m = RE_SINGLE_RES.exec(mod)) && m[1] !== undefined && m[2] !== undefined) {
+      addSummaryRes(sum, m[2], Number(m[1]));
+    } else if (
+      (m = RE_DUAL_RES.exec(mod)) &&
+      m[1] !== undefined &&
+      m[2] !== undefined &&
+      m[3] !== undefined
+    ) {
+      const val = Number(m[1]);
+      addSummaryRes(sum, m[2], val);
+      addSummaryRes(sum, m[3], val);
+    } else if ((m = RE_ALL_ELE_RES.exec(mod)) && m[1] !== undefined) {
+      const val = Number(m[1]);
+      sum.fireRes += val;
+      sum.coldRes += val;
+      sum.lightningRes += val;
+    } else if ((m = RE_FLAT_LIFE.exec(mod)) && m[1] !== undefined) {
+      sum.flatLife += Number(m[1]);
+    } else if ((m = RE_FLAT_ES.exec(mod)) && m[1] !== undefined) {
+      sum.flatEnergyShield += Number(m[1]);
+    } else if ((m = RE_FLAT_MANA.exec(mod)) && m[1] !== undefined) {
+      sum.flatMana += Number(m[1]);
+    } else if ((m = RE_STR.exec(mod)) && m[1] !== undefined) {
+      sum.strength += Number(m[1]);
+    } else if ((m = RE_DEX.exec(mod)) && m[1] !== undefined) {
+      sum.dexterity += Number(m[1]);
+    } else if ((m = RE_INT.exec(mod)) && m[1] !== undefined) {
+      sum.intelligence += Number(m[1]);
+    } else if (
+      (m = RE_DUAL_ATTR.exec(mod)) &&
+      m[1] !== undefined &&
+      m[2] !== undefined &&
+      m[3] !== undefined
+    ) {
+      const val = Number(m[1]);
+      addSummaryAttr(sum, m[2], val);
+      addSummaryAttr(sum, m[3], val);
+    } else if ((m = RE_ALL_ATTR.exec(mod)) && m[1] !== undefined) {
+      const val = Number(m[1]);
+      sum.strength += val;
+      sum.dexterity += val;
+      sum.intelligence += val;
+    } else if ((m = RE_MOVE_SPEED.exec(mod)) && m[1] !== undefined) {
+      sum.movementSpeed += Number(m[1]);
+    } else if ((m = RE_SPIRIT.exec(mod)) && m[1] !== undefined) {
+      sum.spirit += Number(m[1]);
+    }
+  }
+  return sum;
+}
+
+export function getItemAllMods(item: CharacterItem): string[] {
+  return getAllMods(item);
 }
 
 /**
@@ -694,56 +766,26 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
   for (const item of build.equipment) {
     occupiedSlots.add(item.slot);
     const mods = getAllMods(item);
+    const itemSum = summarizeModLines(mods);
+    gearResistances.fire += itemSum.fireRes;
+    gearResistances.cold += itemSum.coldRes;
+    gearResistances.lightning += itemSum.lightningRes;
+    gearResistances.chaos += itemSum.chaosRes;
+    gearTotals.flatLife += itemSum.flatLife;
+    gearTotals.flatEnergyShield += itemSum.flatEnergyShield;
+    gearTotals.flatMana += itemSum.flatMana;
+    gearTotals.strength += itemSum.strength;
+    gearTotals.dexterity += itemSum.dexterity;
+    gearTotals.intelligence += itemSum.intelligence;
+    gearTotals.movementSpeed += itemSum.movementSpeed;
+    gearTotals.spirit += itemSum.spirit;
+    if (item.slot === "Boots" && itemSum.movementSpeed > 0) {
+      bootsHaveMoveSpeed = true;
+    }
     for (const mod of mods) {
-      let m: RegExpExecArray | null;
-      if ((m = RE_SINGLE_RES.exec(mod)) && m[1] !== undefined && m[2] !== undefined) {
-        addResistance(gearResistances, m[2], Number(m[1]));
-      } else if (
-        (m = RE_DUAL_RES.exec(mod)) &&
-        m[1] !== undefined &&
-        m[2] !== undefined &&
-        m[3] !== undefined
-      ) {
-        const val = Number(m[1]);
-        addResistance(gearResistances, m[2], val);
-        addResistance(gearResistances, m[3], val);
-      } else if ((m = RE_ALL_ELE_RES.exec(mod)) && m[1] !== undefined) {
-        const val = Number(m[1]);
-        gearResistances.fire += val;
-        gearResistances.cold += val;
-        gearResistances.lightning += val;
-      } else if ((m = RE_FLAT_LIFE.exec(mod)) && m[1] !== undefined) {
-        gearTotals.flatLife += Number(m[1]);
-      } else if ((m = RE_FLAT_ES.exec(mod)) && m[1] !== undefined) {
-        gearTotals.flatEnergyShield += Number(m[1]);
-      } else if ((m = RE_FLAT_MANA.exec(mod)) && m[1] !== undefined) {
-        gearTotals.flatMana += Number(m[1]);
-      } else if ((m = RE_STR.exec(mod)) && m[1] !== undefined) {
-        gearTotals.strength += Number(m[1]);
-      } else if ((m = RE_DEX.exec(mod)) && m[1] !== undefined) {
-        gearTotals.dexterity += Number(m[1]);
-      } else if ((m = RE_INT.exec(mod)) && m[1] !== undefined) {
-        gearTotals.intelligence += Number(m[1]);
-      } else if (
-        (m = RE_DUAL_ATTR.exec(mod)) &&
-        m[1] !== undefined &&
-        m[2] !== undefined &&
-        m[3] !== undefined
-      ) {
-        const val = Number(m[1]);
-        addAttribute(gearTotals, m[2], val);
-        addAttribute(gearTotals, m[3], val);
-      } else if ((m = RE_ALL_ATTR.exec(mod)) && m[1] !== undefined) {
-        const val = Number(m[1]);
-        gearTotals.allAttributes += val;
-        gearTotals.strength += val;
-        gearTotals.dexterity += val;
-        gearTotals.intelligence += val;
-      } else if ((m = RE_MOVE_SPEED.exec(mod)) && m[1] !== undefined) {
-        gearTotals.movementSpeed += Number(m[1]);
-        if (item.slot === "Boots") bootsHaveMoveSpeed = true;
-      } else if ((m = RE_SPIRIT.exec(mod)) && m[1] !== undefined) {
-        gearTotals.spirit += Number(m[1]);
+      const m = RE_ALL_ATTR.exec(mod);
+      if (m && m[1] !== undefined) {
+        gearTotals.allAttributes += Number(m[1]);
       }
     }
 

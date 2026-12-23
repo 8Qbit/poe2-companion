@@ -287,6 +287,8 @@ export type TradeListingStatus = "securable" | "available" | "online";
 export interface TradeSearchParams {
   league?: string;
   category?: string;
+  name?: string;
+  type?: string;
   rarity?: string;
   maxLevel?: number;
   maxStr?: number;
@@ -703,3 +705,97 @@ export interface BuildSnapshotOptions {
   forceSync?: boolean;
   cacheOnly?: boolean;
 }
+
+export type ZoneCategory = "map" | "combat" | "town" | "hideout";
+
+export interface SessionZoneRun {
+  name: string;
+  areaCode: string | null;
+  areaLevel: number | null;
+  category: ZoneCategory;
+  startedAt: string;
+  endedAt: string | null;
+  durationSec: number;
+  deaths: number;
+  levelUps: number;
+}
+
+export type SessionStats =
+  | {
+      ok: true;
+      sourceFile: string;
+      activeCharacter: SessionCharacter | null;
+      sessionStartedAt: string | null;
+      lastEventAt: string | null;
+      totalDurationSec: number;
+      combatDurationSec: number;
+      townHideoutDurationSec: number;
+      hideoutPercent: number;
+      totalZonesEntered: number;
+      combatZonesRun: number;
+      mapsRun: number;
+      averageMapDurationSec: number | null;
+      averageCombatDurationSec: number | null;
+      totalDeaths: number;
+      levelUps: LevelUpEvent[];
+      recentRuns: SessionZoneRun[];
+      recentWhispers: WhisperEvent[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export interface LocalFilterFileInfo {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  mtimeIso: string;
+  ageDays: number;
+  versionHint: string | null;
+  strictnessHint: string | null;
+}
+
+export interface LootFilterReport {
+  ok: boolean;
+  myGamesDir: string | null;
+  activeFilterId: string | null;
+  loadedSuccessfully: boolean | null;
+  sourceKind: "online_synced" | "local_file" | "unknown" | "none";
+  onlineFiltersCount: number;
+  localFilters: LocalFilterFileInfo[];
+  warnings: string[];
+}
+
+export interface ItemStatSummary {
+  fireRes: number;
+  coldRes: number;
+  lightningRes: number;
+  chaosRes: number;
+  flatLife: number;
+  flatEnergyShield: number;
+  flatMana: number;
+  strength: number;
+  dexterity: number;
+  intelligence: number;
+  movementSpeed: number;
+  spirit: number;
+}
+
+export type ItemEvaluationResult =
+  | {
+      ok: true;
+      clipboardItem: ParsedClipboardItem;
+      matchedSlot: string | null;
+      equippedItem: CharacterItem | null;
+      candidateStats: ItemStatSummary;
+      equippedStats: ItemStatSummary | null;
+      deltas: ItemStatSummary | null;
+      verdict: string;
+      highlights: string[];
+      priceCheck: TradeSearchResult | null;
+    }
+  | {
+      ok: false;
+      error: string;
+    };

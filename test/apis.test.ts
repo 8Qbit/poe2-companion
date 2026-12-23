@@ -224,6 +224,22 @@ test("trade helpers resolve category aliases, rank stats, normalize PoE 2 mod ob
     },
     sort: { price: "asc" },
   });
+
+  const uniquePayload = buildTradeSearchPayload(
+    { name: "Dusk Vigil", status: "securable" },
+    "weapon.staff",
+    [],
+  );
+  assert.deepEqual(uniquePayload, {
+    query: {
+      status: { option: "securable" },
+      name: "Dusk Vigil",
+      filters: {
+        type_filters: { filters: { category: { option: "weapon.staff" } } },
+      },
+    },
+    sort: { price: "asc" },
+  });
 });
 
 test("fetchJsonCached cacheOnly returns cache_miss, cache, or stale_cache without network calls and listCacheEntries inspects disk cache", async () => {

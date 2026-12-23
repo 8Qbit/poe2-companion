@@ -67,6 +67,20 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
         },
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { jsonrpc: "2.0", id: 2, method: "resources/list", params: {} },
+        { jsonrpc: "2.0", id: 8, method: "tools/list", params: {} },
+        { jsonrpc: "2.0", id: 9, method: "prompts/list", params: {} },
+        {
+          jsonrpc: "2.0",
+          id: 10,
+          method: "prompts/get",
+          params: { name: "fix-resistances", arguments: { budget: "10", currency: "exalted" } },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 11,
+          method: "resources/read",
+          params: { uri: "poe2://session-stats" },
+        },
         {
           jsonrpc: "2.0",
           id: 3,
@@ -107,12 +121,35 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
       },
     );
 
-    assert.equal(responses.length, 7);
+    assert.equal(responses.length, 11);
 
     const init = responses.find((r) => r.id === 1);
     const caps = init?.result?.capabilities as Record<string, unknown> | undefined;
     assert.ok(caps?.tools);
     assert.ok(caps?.resources);
+    assert.ok(caps?.prompts);
+
+    const toolList = responses.find((r) => r.id === 8);
+    const tools = toolList?.result?.tools as Array<{ name: string }> | undefined;
+    assert.equal(tools?.length, 12);
+
+    const promptList = responses.find((r) => r.id === 9);
+    const prompts = promptList?.result?.prompts as Array<{ name: string }> | undefined;
+    assert.deepEqual(
+      prompts?.map((p) => p.name),
+      ["fix-resistances", "evaluate-drop", "session-recap", "upgrade-slot"],
+    );
+
+    const promptGet = responses.find((r) => r.id === 10);
+    const messages = promptGet?.result?.messages as Array<{ content: { text: string } }> | undefined;
+    assert.match(messages?.[0]?.content.text ?? "", /maxPrice: 10/);
+
+    const sessionRes = responses.find((r) => r.id === 11);
+    const sessionContents = sessionRes?.result?.contents as Array<{ text: string }> | undefined;
+    assert.equal(
+      (JSON.parse(sessionContents?.[0]?.text ?? "{}") as { ok?: boolean }).ok,
+      false,
+    );
 
     const resList = responses.find((r) => r.id === 2);
     const resources = resList?.result?.resources as Array<{ uri: string }> | undefined;
@@ -123,6 +160,7 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
         "poe2://active-build",
         "poe2://active-build.json",
         "poe2://status",
+        "poe2://session-stats",
       ],
     );
 

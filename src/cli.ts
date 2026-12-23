@@ -8,11 +8,15 @@ import {
 } from "./apis.ts";
 import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
+import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
 import {
   discoverLocalBuilds,
+  formatLootFilterMarkdown,
+  inspectLootFilter,
   readLocalClientLog,
   readWindowsClipboardItem,
 } from "./local-client.ts";
+import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
   buildUnifiedSnapshot,
   formatSnapshotMarkdown,
@@ -125,6 +129,12 @@ Commands:
       Search poe2wiki.net for mechanics, items, skills, or gems.
   clipboard [--json]
       Read and parse the current Windows clipboard item (Ctrl+C).
+  evaluate [--price] [--slot <name>] [--json]
+      Compare the Ctrl+C item against your equipped slot (+ optional Trade2 price check).
+  session [--json]
+      Analyze combat vs town/hideout time, maps/zones cleared, deaths, and level-ups.
+  filter [--json]
+      Read-only inspection of active loot filter status and local .filter files.
   status [--json]
       Show readiness of all standalone local, API, Trade2, Wiki, and OAuth providers.
   watch [--interval <sec>] [--auto-sync]
@@ -238,6 +248,41 @@ async function main(): Promise<void> {
     } else {
       console.error(clip.ok ? "Clipboard does not contain a PoE 2 item dump." : clip.error);
       process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "evaluate") {
+    const res = await evaluateClipboardItem(config, {
+      checkPrice: Boolean(flags.price),
+      slotOverride: typeof flags.slot === "string" ? flags.slot : undefined,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(formatItemEvaluationMarkdown(res));
+      if (!res.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "session") {
+    const stats = readSessionStats(config);
+    if (asJson) {
+      console.log(JSON.stringify(stats, null, 2));
+    } else {
+      console.log(formatSessionStatsMarkdown(stats));
+      if (!stats.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "filter") {
+    const report = inspectLootFilter(config);
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(formatLootFilterMarkdown(report));
     }
     return;
   }

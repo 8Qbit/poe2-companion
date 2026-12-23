@@ -300,6 +300,8 @@ export function buildTradeSearchPayload(
   const query: Record<string, unknown> = {
     status: { option: params.status ?? "securable" },
   };
+  if (params.name?.trim()) query.name = params.name.trim();
+  if (params.type?.trim()) query.type = params.type.trim();
   if (statFilters.length > 0) {
     query.stats = [{ type: "and", filters: statFilters }];
   }

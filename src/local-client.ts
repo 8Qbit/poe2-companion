@@ -9,7 +9,9 @@ import type {
   LevelUpEvent,
   LocalBuildInfo,
   LocalBuildKind,
+  LocalFilterFileInfo,
   LocalGameConfig,
+  LootFilterReport,
   ParsedClientLog,
   ParsedClipboardResult,
   SessionCharacter,
@@ -214,9 +216,13 @@ export function parseClientLogText(text: string): ParsedClientLog {
   };
 }
 
-export function readLocalClientLog(
-  config: Pick<CompanionConfig, "latestClientLog" | "clientLog" | "activeCharacterOverride">,
-): ClientLogResult {
+export type ClientLogRawResult =
+  | { ok: true; sourceFile: string; text: string; stat: fs.Stats }
+  | { ok: false; error: string; sourceFile: string | null };
+
+export function readClientLogRaw(
+  config: Pick<CompanionConfig, "latestClientLog" | "clientLog">,
+): ClientLogRawResult {
   let sourceFile: string | null = null;
   if (config.latestClientLog && fs.existsSync(config.latestClientLog)) {
     try {
@@ -236,47 +242,61 @@ export function readLocalClientLog(
       ok: false,
       error: "No PoE 2 client log found.",
       sourceFile: null,
-      likelyRunning: false,
     };
   }
 
   try {
     const { text, stat } = readTailUtf8(sourceFile);
-    const parsed = parseClientLogText(text);
-    const override = config.activeCharacterOverride?.trim() ?? "";
-    let overrideApplied = false;
-    if (override) {
-      const matched = parsed.sessionCharacters.find(
-        (c) => c.name.toLowerCase() === override.toLowerCase(),
-      );
-      parsed.activeCharacter = matched ?? {
-        name: override,
-        className: null,
-        level: null,
-        deaths: 0,
-      };
-      overrideApplied = true;
-    }
-    const secondsSinceUpdate = Math.max(0, Math.round((Date.now() - stat.mtimeMs) / 1000));
-    return {
-      ok: true,
-      sourceFile,
-      mtimeIso: stat.mtime.toISOString(),
-      mtimeMs: stat.mtimeMs,
-      sizeBytes: stat.size,
-      secondsSinceUpdate,
-      likelyRunning: secondsSinceUpdate < 600,
-      overrideApplied,
-      ...parsed,
-    };
+    return { ok: true, sourceFile, text, stat };
   } catch (err) {
     return {
       ok: false,
       sourceFile,
       error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function readLocalClientLog(
+  config: Pick<CompanionConfig, "latestClientLog" | "clientLog" | "activeCharacterOverride">,
+): ClientLogResult {
+  const raw = readClientLogRaw(config);
+  if (!raw.ok) {
+    return {
+      ok: false,
+      error: raw.error,
+      sourceFile: raw.sourceFile,
       likelyRunning: false,
     };
   }
+
+  const parsed = parseClientLogText(raw.text);
+  const override = config.activeCharacterOverride?.trim() ?? "";
+  let overrideApplied = false;
+  if (override) {
+    const matched = parsed.sessionCharacters.find(
+      (c) => c.name.toLowerCase() === override.toLowerCase(),
+    );
+    parsed.activeCharacter = matched ?? {
+      name: override,
+      className: null,
+      level: null,
+      deaths: 0,
+    };
+    overrideApplied = true;
+  }
+  const secondsSinceUpdate = Math.max(0, Math.round((Date.now() - raw.stat.mtimeMs) / 1000));
+  return {
+    ok: true,
+    sourceFile: raw.sourceFile,
+    mtimeIso: raw.stat.mtime.toISOString(),
+    mtimeMs: raw.stat.mtimeMs,
+    sizeBytes: raw.stat.size,
+    secondsSinceUpdate,
+    likelyRunning: secondsSinceUpdate < 600,
+    overrideApplied,
+    ...parsed,
+  };
 }
 
 export function readLocalGameConfig(config: Pick<CompanionConfig, "myGamesDir">): LocalGameConfig {
@@ -348,6 +368,156 @@ export function readLocalGameConfig(config: Pick<CompanionConfig, "myGamesDir">)
   }
 
   return result;
+}
+
+/**
+ * Strictly read-only inspection of active and local PoE 2 loot filters.
+ * Never modifies or overwrites game filter files.
+ */
+export function inspectLootFilter(
+  config: Pick<CompanionConfig, "myGamesDir">,
+  nowMs = Date.now(),
+): LootFilterReport {
+  const gameCfg = readLocalGameConfig(config);
+  const activeFilterId = gameCfg.settings.item_filter?.trim() || null;
+  const loadedRaw = gameCfg.settings.item_filter_loaded_successfully;
+  const loadedSuccessfully =
+    loadedRaw === "true" ? true : loadedRaw === "false" ? false : null;
+
+  let onlineFiltersCount = 0;
+  const localFilters: LocalFilterFileInfo[] = [];
+
+  if (config.myGamesDir && fs.existsSync(config.myGamesDir)) {
+    const onlineDir = path.join(config.myGamesDir, "OnlineFilters");
+    if (fs.existsSync(onlineDir)) {
+      try {
+        onlineFiltersCount = fs
+          .readdirSync(onlineDir, { withFileTypes: true })
+          .filter((d) => d.isFile()).length;
+      } catch {
+        // Ignore directory read error.
+      }
+    }
+
+    for (const fileName of gameCfg.filterFiles) {
+      const fullPath = path.join(config.myGamesDir, fileName);
+      try {
+        const stat = fs.statSync(fullPath);
+        const head = fs.readFileSync(fullPath, "utf8").split(/\r?\n/).slice(0, 40);
+        let versionHint: string | null = null;
+        let strictnessHint: string | null = null;
+        for (const rawLine of head) {
+          const line = rawLine.trim();
+          if (!line.startsWith("#")) continue;
+          if (!versionHint) {
+            const vm = /\b(?:VERSION|VER)\s*[:=-]\s*(v?\d[A-Za-z0-9._-]*)/i.exec(line);
+            if (vm && vm[1] !== undefined) versionHint = vm[1].replace(/^v/i, "");
+          }
+          if (!strictnessHint) {
+            const sm = /\b(?:STRICTNESS|STYLE|TYPE)\s*[:=-]\s*([A-Za-z0-9 _-]{2,32})/i.exec(line);
+            if (sm && sm[1] !== undefined) strictnessHint = sm[1].trim();
+          }
+        }
+        const ageDays = Math.max(0, Math.floor((nowMs - stat.mtimeMs) / 86_400_000));
+        localFilters.push({
+          fileName,
+          path: fullPath,
+          sizeBytes: stat.size,
+          mtimeIso: stat.mtime.toISOString(),
+          ageDays,
+          versionHint,
+          strictnessHint,
+        });
+      } catch {
+        // Ignore unreadable filter file.
+      }
+    }
+  }
+
+  localFilters.sort((a, b) => a.ageDays - b.ageDays);
+
+  const matchedLocal = activeFilterId
+    ? (localFilters.find(
+        (f) =>
+          f.fileName.toLowerCase() === activeFilterId.toLowerCase() ||
+          path.basename(f.fileName, ".filter").toLowerCase() === activeFilterId.toLowerCase(),
+      ) ?? null)
+    : null;
+
+  let sourceKind: LootFilterReport["sourceKind"] = "none";
+  if (!activeFilterId) sourceKind = "none";
+  else if (matchedLocal) sourceKind = "local_file";
+  else if (onlineFiltersCount > 0 || /^[A-Za-z0-9]{6,12}$/.test(activeFilterId)) {
+    sourceKind = "online_synced";
+  } else {
+    sourceKind = "unknown";
+  }
+
+  const warnings: string[] = [];
+  if (!config.myGamesDir) {
+    warnings.push("POE2_MY_GAMES_DIR / WIN_USER is not configured; cannot inspect local filters.");
+  } else if (!activeFilterId) {
+    warnings.push("No active loot filter configured in poe2_production_Config.ini.");
+  }
+  if (loadedSuccessfully === false) {
+    warnings.push("PoE 2 reported item_filter_loaded_successfully=false for the active filter.");
+  }
+  if (matchedLocal && matchedLocal.ageDays > 60) {
+    warnings.push(
+      `Active local filter "${matchedLocal.fileName}" is ${matchedLocal.ageDays} days old — check for an updated version.`,
+    );
+  }
+  if (localFilters.length > 0 && sourceKind === "online_synced") {
+    const oldest = localFilters[localFilters.length - 1];
+    if (oldest && oldest.ageDays > 180) {
+      warnings.push(
+        `Unused local filter "${oldest.fileName}" is ${oldest.ageDays} days old (your active filter is account-synced).`,
+      );
+    }
+  }
+
+  return {
+    ok: gameCfg.ok || localFilters.length > 0,
+    myGamesDir: config.myGamesDir,
+    activeFilterId,
+    loadedSuccessfully,
+    sourceKind,
+    onlineFiltersCount,
+    localFilters,
+    warnings,
+  };
+}
+
+export function formatLootFilterMarkdown(report: LootFilterReport): string {
+  const lines: string[] = [];
+  lines.push("### PoE 2 Loot Filter Status (Read-Only)");
+  lines.push(
+    `- Active Filter: ${report.activeFilterId ? `\`${report.activeFilterId}\`` : "none"} (${report.sourceKind}) | Loaded OK: ${report.loadedSuccessfully ?? "unknown"}`,
+  );
+  lines.push(`- Synced Online Filters Cached: ${report.onlineFiltersCount}`);
+  if (report.warnings.length > 0) {
+    lines.push("", "#### Warnings");
+    for (const w of report.warnings) lines.push(`- ${w}`);
+  }
+  if (report.localFilters.length > 0) {
+    lines.push("", "#### Local `.filter` Files");
+    for (const f of report.localFilters) {
+      const meta = [
+        f.versionHint ? `v${f.versionHint}` : null,
+        f.strictnessHint || null,
+        `${f.ageDays}d old`,
+        `${Math.round(f.sizeBytes / 1024)} KB`,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      lines.push(`- \`${f.fileName}\` (${meta})`);
+    }
+  }
+  lines.push(
+    "",
+    "> Read-only check: PoE 2 account-synced filters (e.g. FilterBlade) are updated directly via your PoE account or FilterBlade; this tool never overwrites game filter files.",
+  );
+  return lines.join("\n");
 }
 
 export function discoverLocalBuilds(

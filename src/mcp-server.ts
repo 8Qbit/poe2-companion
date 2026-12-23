@@ -3,7 +3,13 @@ import readline from "node:readline";
 import { draftOAuthRequestEmail, searchPoe2Wiki } from "./apis.ts";
 import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
-import { readWindowsClipboardItem } from "./local-client.ts";
+import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
+import {
+  formatLootFilterMarkdown,
+  inspectLootFilter,
+  readWindowsClipboardItem,
+} from "./local-client.ts";
+import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
   buildUnifiedSnapshot,
   formatSnapshotMarkdown,
@@ -61,6 +67,54 @@ interface McpResourceDefinition {
   mimeType: string;
 }
 
+interface McpPromptArgument {
+  name: string;
+  description: string;
+  required?: boolean;
+}
+
+interface McpPromptDefinition {
+  name: string;
+  description: string;
+  arguments: McpPromptArgument[];
+}
+
+const PROMPTS: McpPromptDefinition[] = [
+  {
+    name: "fix-resistances",
+    description:
+      "Inspect the active build's resistance/empty-slot gaps and search official Trade2 for affordable upgrades.",
+    arguments: [
+      { name: "budget", description: "Max price per item (e.g. 5 or 15).", required: false },
+      { name: "currency", description: "Price currency (exalted, chaos, divine).", required: false },
+    ],
+  },
+  {
+    name: "evaluate-drop",
+    description:
+      "Evaluate the item currently copied with Ctrl+C against the equipped slot (+ optional Trade2 price check).",
+    arguments: [
+      { name: "checkPrice", description: "Set to 'true' to also check Trade2 prices.", required: false },
+    ],
+  },
+  {
+    name: "session-recap",
+    description:
+      "Summarize the current play session: combat vs town/hideout time, maps/zones cleared, deaths, and level-ups.",
+    arguments: [],
+  },
+  {
+    name: "upgrade-slot",
+    description:
+      "Analyze a specific equipment slot on the active build and search Trade2 for concrete upgrades.",
+    arguments: [
+      { name: "slot", description: "Target slot (e.g. Helmet, Boots, Gloves, Ring, Amulet).", required: true },
+      { name: "budget", description: "Max price per item.", required: false },
+      { name: "currency", description: "Price currency (exalted, chaos, divine).", required: false },
+    ],
+  },
+];
+
 const RESOURCES: McpResourceDefinition[] = [
   {
     uri: "poe2://live-state",
@@ -88,6 +142,13 @@ const RESOURCES: McpResourceDefinition[] = [
     name: "Companion Status & Local Cache Inventory",
     description:
       "Readiness of standalone local, Trade2, Wiki, public API, and OAuth providers plus cached disk files with ages and sizes (0 network calls).",
+    mimeType: "application/json",
+  },
+  {
+    uri: "poe2://session-stats",
+    name: "Session & Map Run Analytics",
+    description:
+      "Local zone/map session telemetry parsed from LatestClient.txt/Client.txt (durations, hideout %, deaths, level-ups, whispers) with 0 network calls.",
     mimeType: "application/json",
   },
 ];
@@ -208,6 +269,48 @@ const TOOLS: McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "evaluate_clipboard_item",
+    description:
+      "Compare the Ctrl+C item on the Windows clipboard against the matching equipped slot in the active build (resistance/life/ES/MS/attribute deltas) and optionally price-check it on Trade2.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        checkPrice: {
+          type: "boolean",
+          default: false,
+          description: "If true, query official Trade2 for comparable listings or Unique prices.",
+        },
+        slotOverride: { type: "string" },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_session_stats",
+    description:
+      "Analyze the current PoE 2 session from LatestClient.txt/Client.txt (combat vs town/hideout %, maps/zones run, average durations, deaths, level-ups, whispers) with 0 network calls.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "inspect_loot_filter",
+    description:
+      "Read-only inspection of the active PoE 2 loot filter (account-synced or local .filter), load status, and local filter file age/version hints (0 network calls, never modifies game files).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
+      },
       additionalProperties: false,
     },
   },
@@ -410,6 +513,33 @@ async function callTool(
         isError: !clip.ok,
       };
     }
+    case "evaluate_clipboard_item": {
+      const res = await evaluateClipboardItem(config, {
+        checkPrice: asBoolean(args.checkPrice, false),
+        slotOverride: asString(args.slotOverride),
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(res, null, 2)
+          : formatItemEvaluationMarkdown(res);
+      return { content: [{ type: "text", text }], isError: !res.ok };
+    }
+    case "get_session_stats": {
+      const stats = readSessionStats(config);
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(stats, null, 2)
+          : formatSessionStatsMarkdown(stats);
+      return { content: [{ type: "text", text }], isError: !stats.ok };
+    }
+    case "inspect_loot_filter": {
+      const report = inspectLootFilter(config);
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(report, null, 2)
+          : formatLootFilterMarkdown(report);
+      return { content: [{ type: "text", text }], isError: false };
+    }
     case "lookup_poe2_wiki": {
       const query = asString(args.query) ?? "";
       const res = await searchPoe2Wiki(config, query, asNumber(args.limit) ?? 3);
@@ -491,7 +621,83 @@ async function readResource(
     };
   }
 
+  if (uri === "poe2://session-stats") {
+    const stats = readSessionStats(config);
+    return {
+      contents: [{ uri, mimeType: "application/json", text: JSON.stringify(stats, null, 2) }],
+    };
+  }
+
   return null;
+}
+
+function getPromptMessages(
+  name: string | undefined,
+  args: Record<string, unknown>,
+): { description: string; messages: Array<{ role: "user"; content: { type: "text"; text: string } }> } | null {
+  const budget = asString(args.budget) || "5";
+  const currency = asString(args.currency) || "exalted";
+
+  switch (name) {
+    case "fix-resistances":
+      return {
+        description: "Find affordable Trade2 upgrades to fix resistance and empty-slot gaps.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Read \`poe2://active-build\` (0 network calls), identify the character's lowest resistances and any empty core slots, then call \`search_trade_items\` (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}") respecting the character's level and attribute caps. Summarize the best upgrades with clickable Trade2 links.`,
+            },
+          },
+        ],
+      };
+    case "evaluate-drop": {
+      const checkPrice = asString(args.checkPrice) === "true";
+      return {
+        description: "Evaluate the Ctrl+C item against the equipped slot.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Call \`evaluate_clipboard_item\` (checkPrice: ${checkPrice}) on my copied PoE 2 item, compare it honestly against my currently equipped slot (life, resistances, MS, Spirit, attributes), and advise whether to equip, stash, or skip it.`,
+            },
+          },
+        ],
+      };
+    }
+    case "session-recap":
+      return {
+        description: "Summarize current PoE 2 session and map-run statistics.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: "Read `poe2://session-stats` and `poe2://live-state` (both 0 network calls) and give a concise recap of active character, zone/maps cleared, combat vs town/hideout %, deaths, level-ups, and recent whispers.",
+            },
+          },
+        ],
+      };
+    case "upgrade-slot": {
+      const slot = asString(args.slot) || "Boots";
+      return {
+        description: `Search Trade2 upgrades for ${slot}.`,
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Read \`poe2://active-build\`, inspect my current **${slot}** slot and weakest build stats, then call \`search_trade_items\` for category "${slot}" (status: "securable", maxPrice: ${budget}, priceCurrency: "${currency}") matching my level/attributes. Explain the trade-offs honestly.`,
+            },
+          },
+        ],
+      };
+    }
+    default:
+      return null;
+  }
 }
 
 async function handleRequest(msg: JsonRpcRequest): Promise<void> {
@@ -509,6 +715,7 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
         capabilities: {
           tools: {},
           resources: { subscribe: false, listChanged: false },
+          prompts: { listChanged: false },
         },
         serverInfo: { name: "poe2-companion", version: "0.3.0" },
       });
@@ -540,6 +747,21 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
       const result = await readResource(config, uri);
       if (!result) {
         sendError(id, -32002, `Resource not found: ${String(uri)}`);
+        return;
+      }
+      sendResult(id, result);
+      return;
+    }
+    if (method === "prompts/list") {
+      sendResult(id, { prompts: PROMPTS });
+      return;
+    }
+    if (method === "prompts/get") {
+      const promptName = asString(params?.name);
+      const promptArgs = asRecord(params?.arguments);
+      const result = getPromptMessages(promptName, promptArgs);
+      if (!result) {
+        sendError(id, -32602, `Prompt not found: ${String(promptName)}`);
         return;
       }
       sendResult(id, result);
