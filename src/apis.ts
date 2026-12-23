@@ -889,7 +889,7 @@ export function draftOAuthRequestEmail({
       `- Redirect URI: ${redirectUri}`,
       "- Scopes required: account:profile, account:characters (read-only)",
       `- Contact email: ${contactEmail}`,
-      "- Usage: Standalone, strictly read-only character/build inspection and Path of Exile 2 Trade2 upgrade search running locally on each user's own computer via MCP. Free, non-commercial, zero external tool dependencies, no central token storage, no gameplay automation, no memory reading, and respects all X-Rate-Limit-* headers.",
+      "- Usage: Standalone, strictly read-only character/build inspection (equipped gear, inventory, skills, passives), local Client.txt session analytics, read-only loot filter checks, Ctrl+C item comparisons, and official Path of Exile 2 Trade2 upgrade searches running locally on each user's own computer via a cache-first MCP server (poe2://). Free, non-commercial, zero external tool dependencies, no central token storage, no gameplay automation, no memory reading, and respects all X-Rate-Limit-* headers.",
       "",
       "Thank you very much for your time!",
     ].join("\n"),

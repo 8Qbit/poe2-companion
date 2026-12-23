@@ -1,8 +1,8 @@
 {
   "name": "poe2-companion",
   "displayName": "PoE 2 Companion",
-  "description": "Unified Path of Exile 2 live game state (local client logs, config, clipboard, poe.ninja economy/meta, GGG OAuth 2.1 PKCE), wiki/poe2db lookups, and build sync into headless pob2.",
-  "version": "0.2.0",
+  "description": "Standalone, read-only Path of Exile 2 AI companion and universal MCP server: live Client.txt session analytics, native build analysis, Trade2 upgrades, currency & wiki lookups, Ctrl+C item evaluation, loot filter checks, and optional GGG OAuth 2.1 PKCE.",
+  "version": "0.3.0",
   "suggestedPrompts": [
     "Show my live PoE 2 game state and sync my active character",
     "Check current Divine and Exalted Orb rates in Conquerors of Wraeclast",

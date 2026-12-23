@@ -74,7 +74,7 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 | `.runtime/cache/economy_<league>.json` | 5 min (stale served if offline/`cacheOnly`) | `poe.ninja` live currency exchange rates. |
 | `.runtime/cache/poeninja_build_index_state.json` | 15 min | `poe.ninja` ladder class distribution. |
 | `.runtime/cache/trade2_leagues.json` | 30 min | Official `/api/trade2/data/leagues` list. |
-| `.runtime/cache/wiki_*.json` | 1 hour | `poe2wiki.net` search results and extracts. |
+| `.runtime/cache/wiki_*.json` | 1 hour | `poe2wiki.net` search results, extracts, and `{{Item}}` infobox revisions. |
 | `.runtime/cache/trade2_stats.json` | 24 hours | Official `/api/trade2/data/stats` stat definitions. |
 
 ## CLI Usage
@@ -126,7 +126,7 @@ src/
   apis.ts          # Trade2 leagues, poe.ninja economy/meta, Wiki, GGG OAuth 2.1 + PKCE
   trade.ts         # Official PoE 2 Trade2 stat resolver, search & fetch client
   sync.ts          # Build sync orchestration (ggg-oauth > local-xml, clipboard) & snapshots
-  cli.ts           # Standalone CLI (snapshot, sync, analyze, trade, wiki, watch, auth)
+  cli.ts           # Standalone CLI (snapshot, sync, analyze, trade, currency, evaluate, session, filter, wiki, watch, auth)
   mcp-server.ts    # Universal zero-dependency stdio MCP server (poe2_companion)
 dist/              # Compiled JS output & declarations (gitignored, built via `npm run build`)
 test/              # Node built-in test runner suite (TypeScript)
