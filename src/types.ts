@@ -370,7 +370,12 @@ export interface TradeListingItem {
   baseType: string;
   rarity: string;
   ilvl: number | null;
+  quality?: number | null;
   levelReq: number | null;
+  strReq?: number | null;
+  dexReq?: number | null;
+  intReq?: number | null;
+  sockets?: number;
   price: { amount: number; currency: string; type?: string } | null;
   goldFee: number | null;
   seller: string | null;
@@ -379,8 +384,11 @@ export interface TradeListingItem {
   explicits: string[];
   enchants: string[];
   runes: string[];
+  fractured?: string[];
+  desecrated?: string[];
   corrupted: boolean;
   metrics?: TradeItemMetrics;
+  itemUrl?: string;
 }
 
 export type TradeSearchResult =
@@ -1199,12 +1207,43 @@ export type CraftVsBuyReport =
 
 export type HudFeedKind = "upgrades" | "resistance_plan" | "clipboard_eval" | "craft_check" | "runes";
 
+export interface HudItemTooltip {
+  name: string | null;
+  baseType: string;
+  rarity: string;
+  itemClass?: string | null;
+  ilvl?: number | null;
+  quality?: number | null;
+  sockets?: number | null;
+  requirements?: {
+    level?: number | null;
+    str?: number | null;
+    dex?: number | null;
+    int?: number | null;
+  };
+  metrics?: TradeItemMetrics;
+  enchants?: string[];
+  runes?: string[];
+  implicits?: string[];
+  fractured?: string[];
+  desecrated?: string[];
+  explicits?: string[];
+  corrupted?: boolean;
+  price?: string | null;
+  goldFee?: number | null;
+  seller?: string | null;
+  indexed?: string | null;
+  deltas?: string[];
+}
+
 export interface HudFeedItemCard {
   label: string;
   badge?: string;
   price?: string;
   details?: string;
   tradeUrl?: string;
+  teleportUrl?: string;
+  tooltip?: HudItemTooltip;
 }
 
 export interface HudFeedEntry {

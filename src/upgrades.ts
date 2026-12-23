@@ -3,7 +3,7 @@ import { computeMetricDeltas, formatDeltaHighlights, formatMetricsLine } from ".
 import { recordHudFeed } from "./http-cache.ts";
 import { optimizeRunes } from "./runes.ts";
 import { loadActiveBuildWithPassives } from "./sync.ts";
-import { resolveCategory, searchTradeItems } from "./trade.ts";
+import { resolveCategory, searchTradeItems, tradeListingToHudTooltip } from "./trade.ts";
 import type {
   BuildAnalysis,
   CharacterBuildModel,
@@ -495,6 +495,8 @@ export async function findBuildUpgrades(
         badge: `score ${c.score}`,
         details: c.highlights.slice(0, 6).join(" | "),
         tradeUrl: res.tradeUrl,
+        teleportUrl: it.itemUrl,
+        tooltip: tradeListingToHudTooltip(it, c.highlights),
       };
     }),
     warnings: ranked.flatMap((c) => c.warnings).slice(0, 3),
@@ -777,6 +779,8 @@ export async function planResistanceFix(
         badge: `score ${p.candidate.score}`,
         details: p.candidate.highlights.slice(0, 5).join(" | "),
         tradeUrl: p.tradeUrl,
+        teleportUrl: p.candidate.listing.itemUrl,
+        tooltip: tradeListingToHudTooltip(p.candidate.listing, p.candidate.highlights),
       })),
     ],
     warnings,

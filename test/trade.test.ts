@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gunzipSync } from "node:zlib";
 import { analyzeCharacterBuild } from "../src/character.ts";
 import {
+  buildSingleItemTradeUrl,
   buildTradeSearchPayload,
   matchTradeStats,
   normalizeTradeMods,
   resolveCategory,
+  tradeListingToHudTooltip,
 } from "../src/trade.ts";
 import type {
   CharacterBuildModel,
@@ -302,4 +305,108 @@ test("selectBestSlotCombination picks optimal 2-slot bundle within totalBudget t
   );
   assert.equal(worseCombo.picks.length, 0);
   assert.equal(worseCombo.remainingDeficit, 10);
+});
+
+test("buildSingleItemTradeUrl encodes stateless exact-listing queries and omits name for Rares", () => {
+  const rareUrl = buildSingleItemTradeUrl("Conquerors of Wraeclast", {
+    name: "Rage Hand",
+    baseType: "Signet Cuffs",
+    rarity: "RARE",
+    ilvl: 68,
+    price: { amount: 1, currency: "regal" },
+    goldFee: 1200,
+    seller: "Seller#1234",
+  });
+  assert.ok(rareUrl);
+  assert.match(rareUrl, /^https:\/\/www\.pathofexile\.com\/trade2\/search\/poe2\/Conquerors%20of%20Wraeclast\//);
+  const rareId = rareUrl.split("/").pop() ?? "";
+  const rareDecoded = JSON.parse(gunzipSync(Buffer.from(rareId, "base64url")).toString("utf8")) as {
+    status: { option: string };
+    type: string;
+    name?: string;
+    filters: {
+      type_filters?: { filters: { ilvl: { min: number; max: number } } };
+      trade_filters: { filters: { account: { input: string }; price?: { option: string; min: number; max: number } } };
+    };
+  };
+  assert.equal(rareDecoded.status.option, "securable");
+  assert.equal(rareDecoded.type, "Signet Cuffs");
+  assert.equal(rareDecoded.name, undefined);
+  assert.deepEqual(rareDecoded.filters.type_filters?.filters.ilvl, { min: 68, max: 68 });
+  assert.equal(rareDecoded.filters.trade_filters.filters.account.input, "Seller#1234");
+  assert.deepEqual(rareDecoded.filters.trade_filters.filters.price, { option: "regal", min: 1, max: 1 });
+
+  const uniqueUrl = buildSingleItemTradeUrl("Conquerors of Wraeclast", {
+    name: "Dusk Vigil",
+    baseType: "Ashen Staff",
+    rarity: "UNIQUE",
+    ilvl: 40,
+    price: { amount: 5, currency: "exalted" },
+    goldFee: null,
+    seller: "Mage#99",
+  });
+  assert.ok(uniqueUrl);
+  const uniqueId = uniqueUrl.split("/").pop() ?? "";
+  const uniqueDecoded = JSON.parse(gunzipSync(Buffer.from(uniqueId, "base64url")).toString("utf8")) as {
+    status: { option: string };
+    name?: string;
+  };
+  assert.equal(uniqueDecoded.status.option, "available");
+  assert.equal(uniqueDecoded.name, "Dusk Vigil");
+
+  assert.equal(
+    buildSingleItemTradeUrl("Conquerors of Wraeclast", {
+      name: "No Seller",
+      baseType: "Signet Cuffs",
+      rarity: "RARE",
+      ilvl: 68,
+      price: null,
+      goldFee: null,
+      seller: null,
+    }),
+    undefined,
+  );
+});
+
+test("tradeListingToHudTooltip preserves mods, requirements, metrics, metadata, and deltas", () => {
+  const tt = tradeListingToHudTooltip(
+    {
+      id: "abc",
+      name: "Rage Hand",
+      baseType: "Signet Cuffs",
+      rarity: "RARE",
+      ilvl: 68,
+      quality: 10,
+      levelReq: 58,
+      strReq: 40,
+      dexReq: null,
+      intReq: 30,
+      sockets: 2,
+      price: { amount: 2, currency: "exalted" },
+      goldFee: 1450,
+      seller: "Trader#42",
+      indexed: "2026-12-23T12:00:00Z",
+      enchants: ["+10% quality bonus"],
+      runes: ["+12% to Cold Resistance"],
+      implicits: ["+15 to maximum Life"],
+      fractured: ["+40% to Fire Resistance"],
+      desecrated: ["+20% to Chaos Resistance"],
+      explicits: ["+85 to maximum Life"],
+      corrupted: true,
+      metrics: { armour: 150, es: 45 },
+    },
+    ["+85 Life", "+12% Cold Res"],
+  );
+  assert.equal(tt.name, "Rage Hand");
+  assert.equal(tt.quality, 10);
+  assert.equal(tt.sockets, 2);
+  assert.deepEqual(tt.requirements, { level: 58, str: 40, dex: null, int: 30 });
+  assert.deepEqual(tt.metrics, { armour: 150, es: 45 });
+  assert.deepEqual(tt.fractured, ["+40% to Fire Resistance"]);
+  assert.deepEqual(tt.desecrated, ["+20% to Chaos Resistance"]);
+  assert.equal(tt.corrupted, true);
+  assert.equal(tt.price, "2 exalted");
+  assert.equal(tt.goldFee, 1450);
+  assert.equal(tt.seller, "Trader#42");
+  assert.deepEqual(tt.deltas, ["+85 Life", "+12% Cold Res"]);
 });

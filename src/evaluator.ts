@@ -401,13 +401,46 @@ export async function evaluateClipboardItem(
     parsed.name && parsed.baseType && parsed.name !== parsed.baseType
       ? `${parsed.name} (${parsed.baseType})`
       : parsed.name ?? parsed.baseType ?? "Item";
+  const parseReqNum = (key: string): number | null => {
+    const raw = parsed.requirements[key] ?? parsed.requirements[key.toLowerCase()];
+    if (!raw) return null;
+    const m = /\d+/.exec(raw);
+    return m ? Number(m[0]) : null;
+  };
+  const socketCount = parsed.sockets ? parsed.sockets.replace(/\s+/g, "").length : null;
   recordHudFeed(config, {
     kind: "clipboard_eval",
     title: `Ctrl+C: ${label}`,
     subtitle: matchedSlot ? `vs ${matchedSlot}` : parsed.itemClass ?? undefined,
     verdict,
     tradeUrl: priceCheck?.ok ? priceCheck.tradeUrl : undefined,
-    items: highlights.length > 0 ? [{ label, details: highlights.slice(0, 8).join(" | ") }] : undefined,
+    items: [
+      {
+        label,
+        details: highlights.slice(0, 8).join(" | ") || undefined,
+        tooltip: {
+          name: parsed.name,
+          baseType: parsed.baseType ?? parsed.name ?? "Item",
+          rarity: (parsed.rarity ?? "NORMAL").toUpperCase(),
+          itemClass: parsed.itemClass,
+          ilvl: parsed.itemLevel,
+          quality: parsed.quality,
+          sockets: socketCount && socketCount > 0 ? socketCount : null,
+          requirements: {
+            level: parseReqNum("Level"),
+            str: parseReqNum("Str"),
+            dex: parseReqNum("Dex"),
+            int: parseReqNum("Int"),
+          },
+          metrics: candidateMetrics ?? undefined,
+          enchants: parsed.enchantLines,
+          implicits: parsed.implicits,
+          explicits: parsed.explicits,
+          corrupted: parsed.corrupted,
+          deltas: highlights.length > 0 ? highlights : undefined,
+        },
+      },
+    ],
   });
   return evalResult;
 }

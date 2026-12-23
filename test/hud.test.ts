@@ -73,7 +73,23 @@ test("HUD server serves HTML, /api/state JSON, and initial SSE state event with 
     kind: "upgrades",
     title: "Upgrades: Boots",
     subtitle: "HudHero • 810 matches",
-    items: [{ label: "Rage Dash", price: "1 exalted", badge: "score 142.4" }],
+    items: [
+      {
+        label: "Rage Dash",
+        price: "1 exalted",
+        badge: "score 142.4",
+        teleportUrl: "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/test",
+        tooltip: {
+          name: "Rage Dash",
+          baseType: "Iron Greaves",
+          rarity: "RARE",
+          ilvl: 65,
+          explicits: ["+25% to Cold Resistance"],
+          price: "1 exalted",
+          seller: "Seller#1",
+        },
+      },
+    ],
   });
 
   const running = await startHudServer(
@@ -87,6 +103,8 @@ test("HUD server serves HTML, /api/state JSON, and initial SSE state event with 
     const html = await htmlRes.text();
     assert.match(html, /PoE 2 Companion HUD/);
     assert.match(html, /EventSource\("\/events"\)/);
+    assert.match(html, /id="itemTooltip"/);
+    assert.match(html, /Teleport/);
 
     const stateRes = await fetch(`${running.url}/api/state`);
     assert.equal(stateRes.status, 200);
@@ -96,6 +114,12 @@ test("HUD server serves HTML, /api/state JSON, and initial SSE state event with 
     assert.equal(state.resistances?.overcaps.lightning, 4);
     assert.equal(state.feed.length, 1);
     assert.equal(state.feed[0]?.title, "Upgrades: Boots");
+    assert.equal(
+      state.feed[0]?.items?.[0]?.teleportUrl,
+      "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/test",
+    );
+    assert.equal(state.feed[0]?.items?.[0]?.tooltip?.name, "Rage Dash");
+    assert.deepEqual(state.feed[0]?.items?.[0]?.tooltip?.explicits, ["+25% to Cold Resistance"]);
     assert.equal(state.runes?.ok, true);
     assert.equal(state.session.ok, true);
 

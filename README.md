@@ -128,7 +128,7 @@ Start the zero-dependency live dashboard (`node:http` + Server-Sent Events, stri
 ```
 - **2 monitors:** Keep `http://127.0.0.1:8790` open on your second screen (WSL2 forwards `127.0.0.1:8790` automatically to Windows).
 - **1 monitor (Borderless Windowed):** Launch a slim frameless window via `msedge --app=http://127.0.0.1:8790` (or `chrome --app=http://127.0.0.1:8790`) and toggle **Compact**.
-- Shows resistance bars with overcaps, Life/ES/Mana/Spirit/DPS, tight attribute warnings, Keystones, live ticking map timer, Death Profile & trade whispers, Rune recommendations, and live **AI Companion Feed** cards pushed automatically from `find_upgrades`, `plan_resistance_fix`, `evaluate_clipboard_item`, and `estimate_craft_vs_buy`.
+- Shows resistance bars with overcaps, Life/ES/Mana/Spirit/DPS, tight attribute warnings, Keystones, live ticking map timer, Death Profile & trade whispers, Rune recommendations, and live **AI Companion Feed** cards pushed automatically from `find_upgrades`, `plan_resistance_fix`, `evaluate_clipboard_item`, and `estimate_craft_vs_buy` — with PoE 2-style **full item hover tooltips** and per-item direct Trade2 links (**`Teleport ↗`** opens the exact seller listing on official Trade2 for 1-click **Travel to Hideout**; GGG locks the direct hideout-teleport API call to your logged-in `pathofexile.com` browser session).
 
 ## CLI Usage
 ```bash

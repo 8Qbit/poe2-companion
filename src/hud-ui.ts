@@ -347,6 +347,16 @@ export function renderHudHtml(): string {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .feed-item.has-tooltip {
+    cursor: default;
+  }
+  .feed-item.has-tooltip:hover,
+  .feed-item.has-tooltip:focus {
+    outline: none;
+    border-color: var(--border-gold);
+    background: rgba(214, 178, 94, 0.08);
   }
   .feed-item-head {
     display: flex;
@@ -356,22 +366,112 @@ export function renderHudHtml(): string {
     flex-wrap: wrap;
   }
   .feed-item-label { font-weight: 600; font-size: 12px; }
+  .tt-hint { color: var(--gold); opacity: 0.78; font-size: 11px; margin-left: 4px; }
   .feed-item-details { font-family: var(--mono); font-size: 11px; color: #b7c0d4; }
-  a.trade-link {
+  a.trade-link, a.teleport-link {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    color: var(--gold);
     text-decoration: none;
     font-size: 11px;
     font-weight: 600;
-    border: 1px solid var(--border-gold);
-    background: var(--gold-dim);
     padding: 2px 8px;
     border-radius: 6px;
     white-space: nowrap;
   }
+  a.trade-link {
+    color: var(--gold);
+    border: 1px solid var(--border-gold);
+    background: var(--gold-dim);
+  }
   a.trade-link:hover { background: rgba(214, 178, 94, 0.24); }
+  a.teleport-link {
+    color: #a5d6a7;
+    border: 1px solid rgba(76, 175, 80, 0.45);
+    background: rgba(76, 175, 80, 0.16);
+  }
+  a.teleport-link:hover { background: rgba(76, 175, 80, 0.28); border-color: rgba(129, 199, 132, 0.7); }
+
+  /* Floating PoE 2 Item Hover Tooltip */
+  .item-tooltip {
+    position: fixed;
+    z-index: 9999;
+    pointer-events: none;
+    display: none;
+    max-width: 360px;
+    min-width: 240px;
+    background: #0c0e14;
+    border: 1px solid #4a3f28;
+    border-radius: 10px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.75);
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #d4d7de;
+  }
+  .item-tooltip.show { display: block; }
+  .tt-head {
+    padding: 8px 12px;
+    text-align: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.2));
+  }
+  .tt-head.rarity-rare {
+    color: #e7cf75;
+    border-bottom-color: rgba(231, 207, 117, 0.4);
+    background: linear-gradient(180deg, rgba(231, 207, 117, 0.18), rgba(24, 20, 10, 0.55));
+  }
+  .tt-head.rarity-unique {
+    color: #e88c46;
+    border-bottom-color: rgba(232, 140, 70, 0.45);
+    background: linear-gradient(180deg, rgba(232, 140, 70, 0.2), rgba(28, 15, 8, 0.55));
+  }
+  .tt-head.rarity-magic {
+    color: #8888ff;
+    border-bottom-color: rgba(136, 136, 255, 0.4);
+    background: linear-gradient(180deg, rgba(136, 136, 255, 0.18), rgba(14, 16, 30, 0.55));
+  }
+  .tt-head.rarity-normal {
+    color: #d4d7de;
+    border-bottom-color: rgba(212, 215, 222, 0.25);
+  }
+  .tt-name { font-size: 13.5px; font-weight: 700; letter-spacing: 0.01em; }
+  .tt-base { font-size: 12px; opacity: 0.92; }
+  .tt-rarity-tag { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.72; margin-top: 2px; }
+  .tt-sec {
+    padding: 6px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    text-align: center;
+  }
+  .tt-sec:last-child { border-bottom: none; }
+  .tt-sec.left { text-align: left; }
+  .tt-line { font-family: var(--mono); font-size: 11px; color: #c4cbda; }
+  .tt-req { font-size: 11.5px; color: #aeb6c7; }
+  .tt-mod { font-size: 11.5px; padding: 1px 0; }
+  .tt-mod.enchant { color: #d6b25e; }
+  .tt-mod.rune { color: #d6b25e; }
+  .tt-mod.implicit { color: #a4beff; }
+  .tt-mod.fractured { color: #c2aa72; }
+  .tt-mod.desecrated { color: #7ad8a4; }
+  .tt-mod.explicit { color: #88aaff; }
+  .tt-mod.corrupted { color: #ef5350; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+  .tt-deltas {
+    background: rgba(129, 199, 132, 0.08);
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #eef1f7;
+  }
+  .tt-deltas-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; color: #81c784; font-weight: 700; margin-bottom: 2px; }
+  .tt-foot {
+    background: rgba(0, 0, 0, 0.25);
+    font-size: 11px;
+    color: #9aa4ba;
+    text-align: left;
+  }
+  .tt-foot-row { display: flex; justify-content: space-between; gap: 10px; }
+  .tt-foot-val { color: #eef1f7; font-family: var(--mono); font-weight: 600; }
+  .tt-tip { font-size: 10px; color: #81c784; margin-top: 4px; opacity: 0.9; }
   .empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
 </style>
 </head>
@@ -451,6 +551,8 @@ export function renderHudHtml(): string {
     </section>
   </main>
 </div>
+
+<div id="itemTooltip" class="item-tooltip" role="tooltip"></div>
 
 <script>
 (function() {
@@ -557,7 +659,168 @@ export function renderHudHtml(): string {
     return box;
   }
 
+  const tooltipEl = $("itemTooltip");
+  let activeTooltip = null;
+
+  function hideTooltip() {
+    activeTooltip = null;
+    tooltipEl.className = "item-tooltip";
+    clear(tooltipEl);
+  }
+
+  function positionTooltip(clientX, clientY) {
+    const pad = 10;
+    const offset = 16;
+    const rect = tooltipEl.getBoundingClientRect();
+    let x = clientX + offset;
+    let y = clientY + offset;
+    if (x + rect.width > window.innerWidth - pad) {
+      x = Math.max(pad, clientX - rect.width - offset);
+    }
+    if (x + rect.width > window.innerWidth - pad) {
+      x = Math.max(pad, window.innerWidth - rect.width - pad);
+    }
+    if (y + rect.height > window.innerHeight - pad) {
+      y = Math.max(pad, clientY - rect.height - offset);
+    }
+    if (y + rect.height > window.innerHeight - pad) {
+      y = Math.max(pad, window.innerHeight - rect.height - pad);
+    }
+    tooltipEl.style.left = Math.round(x) + "px";
+    tooltipEl.style.top = Math.round(y) + "px";
+  }
+
+  function appendModSection(mods, cls) {
+    if (!mods || !mods.length) return;
+    const sec = el("div", "tt-sec");
+    for (const m of mods) sec.appendChild(el("div", "tt-mod " + cls, m));
+    tooltipEl.appendChild(sec);
+  }
+
+  function renderTooltipContent(tt) {
+    clear(tooltipEl);
+    const rRaw = (tt.rarity || "NORMAL").toLowerCase();
+    const rCls = rRaw === "unique" ? "rarity-unique" : rRaw === "rare" ? "rarity-rare" : rRaw === "magic" ? "rarity-magic" : "rarity-normal";
+
+    const head = el("div", "tt-head " + rCls);
+    if (tt.name && tt.name !== tt.baseType) {
+      head.appendChild(el("div", "tt-name", tt.name));
+      head.appendChild(el("div", "tt-base", tt.baseType));
+    } else {
+      head.appendChild(el("div", "tt-name", tt.baseType || tt.name || "Item"));
+    }
+    head.appendChild(el("div", "tt-rarity-tag", (tt.itemClass ? tt.itemClass + " • " : "") + (tt.rarity || "NORMAL")));
+    tooltipEl.appendChild(head);
+
+    const propLines = [];
+    const topMeta = [];
+    if (tt.ilvl !== null && tt.ilvl !== undefined) topMeta.push("iLvl " + tt.ilvl);
+    if (tt.quality !== null && tt.quality !== undefined && tt.quality > 0) topMeta.push("Quality +" + tt.quality + "%");
+    if (tt.sockets !== null && tt.sockets !== undefined && tt.sockets > 0) topMeta.push("Sockets " + tt.sockets);
+    if (topMeta.length) propLines.push(topMeta.join(" • "));
+
+    const m = tt.metrics;
+    if (m) {
+      const def = [];
+      if (m.armour !== undefined) def.push("AR " + m.armour);
+      if (m.evasion !== undefined) def.push("EV " + m.evasion);
+      if (m.es !== undefined) def.push("ES " + m.es);
+      if (m.block !== undefined) def.push("Block " + m.block + "%");
+      if (m.spirit !== undefined) def.push("Spirit " + m.spirit);
+      if (def.length) propLines.push(def.join(" • "));
+
+      const off = [];
+      if (m.pdps !== undefined) off.push("pDPS " + m.pdps);
+      if (m.edps !== undefined) off.push("eDPS " + m.edps);
+      if (m.dps !== undefined && m.dps !== m.pdps) off.push("DPS " + m.dps);
+      if (m.aps !== undefined) off.push("APS " + m.aps);
+      if (m.crit !== undefined) off.push("Crit " + m.crit + "%");
+      if (off.length) propLines.push(off.join(" • "));
+    }
+    if (propLines.length) {
+      const sec = el("div", "tt-sec");
+      for (const line of propLines) sec.appendChild(el("div", "tt-line", line));
+      tooltipEl.appendChild(sec);
+    }
+
+    const req = tt.requirements;
+    if (req) {
+      const reqParts = [];
+      if (req.level) reqParts.push("Level " + req.level);
+      if (req.str) reqParts.push(req.str + " Str");
+      if (req.dex) reqParts.push(req.dex + " Dex");
+      if (req.int) reqParts.push(req.int + " Int");
+      if (reqParts.length) {
+        const sec = el("div", "tt-sec");
+        sec.appendChild(el("div", "tt-req", "Requires " + reqParts.join(", ")));
+        tooltipEl.appendChild(sec);
+      }
+    }
+
+    appendModSection(tt.enchants, "enchant");
+    appendModSection(tt.runes, "rune");
+    appendModSection(tt.implicits, "implicit");
+    appendModSection(tt.fractured, "fractured");
+    appendModSection(tt.desecrated, "desecrated");
+    appendModSection(tt.explicits, "explicit");
+
+    if (tt.corrupted) {
+      const sec = el("div", "tt-sec");
+      sec.appendChild(el("div", "tt-mod corrupted", "Corrupted"));
+      tooltipEl.appendChild(sec);
+    }
+
+    if (tt.deltas && tt.deltas.length) {
+      const sec = el("div", "tt-sec tt-deltas");
+      sec.appendChild(el("div", "tt-deltas-title", "Build Delta"));
+      sec.appendChild(el("div", "", tt.deltas.join(" | ")));
+      tooltipEl.appendChild(sec);
+    }
+
+    const hasFoot = tt.price || (tt.goldFee !== null && tt.goldFee !== undefined) || tt.seller || tt.indexed;
+    if (hasFoot) {
+      const sec = el("div", "tt-sec tt-foot");
+      const addRow = (k, v) => {
+        const r = el("div", "tt-foot-row");
+        r.appendChild(el("span", "", k));
+        r.appendChild(el("span", "tt-foot-val", v));
+        sec.appendChild(r);
+      };
+      if (tt.price) addRow("Price", tt.price);
+      if (tt.goldFee !== null && tt.goldFee !== undefined) addRow("Gold Fee", tt.goldFee.toLocaleString("en-US"));
+      if (tt.seller) addRow("Seller", tt.seller);
+      if (tt.indexed) addRow("Indexed", fmtAgo(tt.indexed));
+      if (tt.seller) sec.appendChild(el("div", "tt-tip", "Click Teleport ↗ to open this exact listing on Trade2"));
+      tooltipEl.appendChild(sec);
+    }
+  }
+
+  function showTooltip(tt, ev) {
+    activeTooltip = tt;
+    renderTooltipContent(tt);
+    tooltipEl.className = "item-tooltip show";
+    let cx = 24;
+    let cy = 24;
+    if (ev && typeof ev.clientX === "number" && typeof ev.clientY === "number" && (ev.clientX || ev.clientY)) {
+      cx = ev.clientX;
+      cy = ev.clientY;
+    } else if (ev && ev.currentTarget && ev.currentTarget.getBoundingClientRect) {
+      const r = ev.currentTarget.getBoundingClientRect();
+      cx = r.left + 16;
+      cy = r.bottom;
+    }
+    positionTooltip(cx, cy);
+  }
+
+  window.addEventListener("scroll", hideTooltip, { passive: true });
+  document.addEventListener("focusout", (ev) => {
+    if (!ev.relatedTarget || !ev.relatedTarget.classList || !ev.relatedTarget.classList.contains("has-tooltip")) {
+      hideTooltip();
+    }
+  });
+
   function render(state) {
+    hideTooltip();
     lastState = state;
     $("leaguePill").textContent = state.league || "—";
 
@@ -728,11 +991,20 @@ export function renderHudHtml(): string {
           for (const it of f.items) {
             const row = el("div", "feed-item");
             const head = el("div", "feed-item-head");
-            head.appendChild(el("span", "feed-item-label", it.label));
+            const labelEl = el("span", "feed-item-label", it.label);
+            if (it.tooltip) labelEl.appendChild(el("span", "tt-hint", "ⓘ"));
+            head.appendChild(labelEl);
             const right = el("div", "controls");
             if (it.badge) right.appendChild(el("span", "pill gold", it.badge));
             if (it.price) right.appendChild(el("span", "pill ok", it.price));
-            if (it.tradeUrl && it.tradeUrl !== f.tradeUrl) {
+            if (it.teleportUrl) {
+              const tp = el("a", "teleport-link", "Teleport ↗");
+              tp.href = it.teleportUrl;
+              tp.target = "_blank";
+              tp.rel = "noopener noreferrer";
+              tp.title = "Opens this exact listing on official Trade2 — click Travel to Hideout there";
+              right.appendChild(tp);
+            } else if (it.tradeUrl && it.tradeUrl !== f.tradeUrl) {
               const a = el("a", "trade-link", "Trade2 ↗");
               a.href = it.tradeUrl;
               a.target = "_blank";
@@ -742,6 +1014,17 @@ export function renderHudHtml(): string {
             head.appendChild(right);
             row.appendChild(head);
             if (it.details) row.appendChild(el("div", "feed-item-details", it.details));
+            if (it.tooltip) {
+              row.classList.add("has-tooltip");
+              row.tabIndex = 0;
+              row.addEventListener("mouseenter", (ev) => showTooltip(it.tooltip, ev));
+              row.addEventListener("mousemove", (ev) => {
+                if (activeTooltip === it.tooltip) positionTooltip(ev.clientX, ev.clientY);
+              });
+              row.addEventListener("mouseleave", hideTooltip);
+              row.addEventListener("focus", (ev) => showTooltip(it.tooltip, ev));
+              row.addEventListener("blur", hideTooltip);
+            }
             list.appendChild(row);
           }
           fc.appendChild(list);

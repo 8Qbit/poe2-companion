@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import {
   PUBLIC_USER_AGENT,
   assertNotRateLimited,
@@ -8,6 +9,7 @@ import {
 import { FRAME_TO_RARITY } from "./character.ts";
 import type {
   CompanionConfig,
+  HudItemTooltip,
   TradeItemMetrics,
   TradeListingItem,
   TradeListingStatus,
@@ -123,6 +125,7 @@ interface Trade2FetchListingRaw {
     frameType?: number;
     rarity?: string;
     ilvl?: number;
+    sockets?: unknown[];
     properties?: Array<{ name?: string; values?: Array<Array<string | number>> }>;
     requirements?: Array<{ name?: string; values?: Array<Array<string | number>> }>;
     extended?: {
@@ -135,8 +138,11 @@ interface Trade2FetchListingRaw {
     };
     implicitMods?: RawTradeMod[];
     explicitMods?: RawTradeMod[];
+    craftedMods?: RawTradeMod[];
     enchantMods?: RawTradeMod[];
     runeMods?: RawTradeMod[];
+    fracturedMods?: RawTradeMod[];
+    desecratedMods?: RawTradeMod[];
     corrupted?: boolean;
   };
 }
@@ -447,14 +453,94 @@ function extractItemMetrics(item: Trade2FetchListingRaw["item"]): TradeItemMetri
   return Object.keys(metrics).length > 0 ? metrics : undefined;
 }
 
-function extractLevelReq(item: Trade2FetchListingRaw["item"]): number | null {
+function extractReqValue(
+  item: Trade2FetchListingRaw["item"],
+  nameRegex: RegExp,
+): number | null {
   const reqs = item?.requirements;
   if (!Array.isArray(reqs)) return null;
-  const lvl = reqs.find((r) => String(r?.name ?? "").toLowerCase() === "level");
-  const raw = lvl?.values?.[0]?.[0];
+  const req = reqs.find((r) => nameRegex.test(stripMarkup(String(r?.name ?? ""))));
+  const raw = req?.values?.[0]?.[0];
   if (raw === undefined || raw === null) return null;
   const n = Number(raw);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Build a stateless Trade2 single-item URL (`gzip + base64url` query ID) pointing straight
+ * to the exact seller listing so GGG's official "Travel to Hideout" button is 1 click away.
+ */
+export function buildSingleItemTradeUrl(
+  league: string,
+  item: Pick<TradeListingItem, "name" | "baseType" | "rarity" | "ilvl" | "price" | "goldFee" | "seller">,
+): string | undefined {
+  const baseType = item.baseType?.trim();
+  const seller = item.seller?.trim();
+  if (!baseType || !seller) return undefined;
+
+  const filters: Record<string, unknown> = {};
+  if (typeof item.ilvl === "number" && Number.isFinite(item.ilvl)) {
+    filters.type_filters = { filters: { ilvl: { min: item.ilvl, max: item.ilvl } } };
+  }
+  const tradeFilters: Record<string, unknown> = {
+    account: { input: seller },
+  };
+  if (item.price && typeof item.price.amount === "number" && item.price.currency) {
+    tradeFilters.price = {
+      option: item.price.currency,
+      min: item.price.amount,
+      max: item.price.amount,
+    };
+  }
+  filters.trade_filters = { filters: tradeFilters };
+
+  const query: Record<string, unknown> = {
+    status: { option: item.goldFee !== null ? "securable" : "available" },
+    type: baseType,
+    stats: [{ type: "and", filters: [] }],
+    filters,
+  };
+  // Never pass `name` for Rare/Magic/Normal items — Trade2 rejects random generated names.
+  if (item.rarity.toUpperCase() === "UNIQUE" && item.name?.trim()) {
+    query.name = item.name.trim();
+  }
+
+  const encoded = gzipSync(Buffer.from(JSON.stringify(query), "utf8")).toString("base64url");
+  return `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(league.trim())}/${encoded}`;
+}
+
+export function tradeListingToHudTooltip(
+  item: TradeListingItem,
+  deltas?: string[],
+): HudItemTooltip {
+  const priceStr = item.price ? `${item.price.amount} ${item.price.currency}` : null;
+  return {
+    name: item.name,
+    baseType: item.baseType,
+    rarity: item.rarity,
+    ilvl: item.ilvl,
+    quality: item.quality ?? null,
+    sockets: item.sockets ?? null,
+    requirements: {
+      level: item.levelReq,
+      str: item.strReq ?? null,
+      dex: item.dexReq ?? null,
+      int: item.intReq ?? null,
+    },
+    metrics: item.metrics,
+    enchants: item.enchants,
+    runes: item.runes,
+    implicits: item.implicits,
+    fractured: item.fractured ?? [],
+    desecrated: item.desecrated ?? [],
+    explicits: item.explicits,
+    corrupted: item.corrupted,
+    price: priceStr,
+    goldFee: item.goldFee,
+    seller: item.seller,
+    indexed: item.indexed,
+    deltas: deltas && deltas.length > 0 ? deltas : undefined,
+  };
 }
 
 export async function searchTradeItems(
@@ -598,13 +684,22 @@ export async function searchTradeItems(
       const listing = entry.listing;
       const frameRarity =
         typeof item?.frameType === "number" ? FRAME_TO_RARITY[item.frameType] : undefined;
-      return {
+      const explicits = [
+        ...normalizeTradeMods(item?.explicitMods),
+        ...normalizeTradeMods(item?.craftedMods),
+      ];
+      const base: TradeListingItem = {
         id: entry.id ?? "",
         name: item?.name?.trim() || null,
         baseType: (item?.baseType || item?.typeLine || "Unknown").trim(),
         rarity: (item?.rarity || frameRarity || "NORMAL").toUpperCase(),
         ilvl: typeof item?.ilvl === "number" ? item.ilvl : null,
-        levelReq: extractLevelReq(item),
+        quality: extractPropMetric(item?.properties, /^quality$/i) ?? null,
+        levelReq: extractReqValue(item, /^level$/i),
+        strReq: extractReqValue(item, /^str(?:ength)?$/i),
+        dexReq: extractReqValue(item, /^dex(?:terity)?$/i),
+        intReq: extractReqValue(item, /^int(?:elligence)?$/i),
+        sockets: Array.isArray(item?.sockets) ? item.sockets.length : undefined,
         price:
           listing?.price &&
           typeof listing.price.amount === "number" &&
@@ -619,12 +714,16 @@ export async function searchTradeItems(
         seller: listing?.account?.name ?? null,
         indexed: listing?.indexed ?? null,
         implicits: normalizeTradeMods(item?.implicitMods),
-        explicits: normalizeTradeMods(item?.explicitMods),
+        explicits,
         enchants: normalizeTradeMods(item?.enchantMods),
         runes: normalizeTradeMods(item?.runeMods),
+        fractured: normalizeTradeMods(item?.fracturedMods),
+        desecrated: normalizeTradeMods(item?.desecratedMods),
         corrupted: Boolean(item?.corrupted),
         metrics: extractItemMetrics(item),
       };
+      base.itemUrl = buildSingleItemTradeUrl(league, base);
+      return base;
     });
 
     return {
