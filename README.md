@@ -132,7 +132,6 @@ dist/              # Compiled JS output & declarations (gitignored, built via `n
 test/              # Node built-in test runner suite (TypeScript)
 tools/
   poe2-state       # Node >= 22.18 CLI wrapper
-  win-clipboard.sh # Safe WSL -> Windows clipboard reader
   setup-local.sh   # Local build & MCP config generator
 ```
 

@@ -11,7 +11,6 @@ import type {
   CurrencyLine,
   CurrencyLookupEntry,
   CurrencyLookupResult,
-  GggCharacterListResponse,
   GggCharacterPayload,
   GggProfileResponse,
   LiveEconomyResult,
@@ -386,14 +385,31 @@ export async function fetchActiveLeagues(
   };
 }
 
-export async function fetchLiveEconomy(
+async function fetchRawEconomy(
   config: Pick<CompanionConfig, "cacheDir" | "league">,
   {
     league,
     force = false,
     cacheOnly = false,
   }: { league?: string; force?: boolean; cacheOnly?: boolean } = {},
-): Promise<LiveEconomyResult> {
+): Promise<
+  | {
+      ok: true;
+      targetLeague: string;
+      source: "live" | "cache" | "stale_cache";
+      ageSec: number;
+      warning?: string;
+      data: PoeNinjaEconomyApiResponse;
+      itemMeta: Map<string, PoeNinjaEconomyItem>;
+    }
+  | {
+      ok: false;
+      targetLeague: string;
+      source: "error" | "cache_miss";
+      error: string;
+      data: null;
+    }
+> {
   const targetLeague = league || config.league;
   const url = `https://poe.ninja/poe2/api/economy/exchange/current/overview?league=${encodeURIComponent(targetLeague)}&type=Currency`;
   const res = await fetchJsonCached<PoeNinjaEconomyApiResponse>(
@@ -403,20 +419,47 @@ export async function fetchLiveEconomy(
     5 * 60 * 1000,
     { force, cacheOnly },
   );
-  if (!res.ok) return res;
-
-  const core = res.data?.core ?? {};
+  if (!res.ok) {
+    return {
+      ok: false,
+      targetLeague,
+      source: res.source,
+      error: res.error,
+      data: null,
+    };
+  }
   const itemMeta = new Map<string, PoeNinjaEconomyItem>();
-  for (const item of [...(core.items ?? []), ...(res.data?.items ?? [])]) {
+  for (const item of [...(res.data?.core?.items ?? []), ...(res.data?.items ?? [])]) {
     if (item && item.id) itemMeta.set(item.id, item);
   }
+  return {
+    ok: true,
+    targetLeague,
+    source: res.source,
+    ageSec: res.ageSec,
+    warning: res.warning,
+    data: res.data,
+    itemMeta,
+  };
+}
+
+export async function fetchLiveEconomy(
+  config: Pick<CompanionConfig, "cacheDir" | "league">,
+  opts: { league?: string; force?: boolean; cacheOnly?: boolean } = {},
+): Promise<LiveEconomyResult> {
+  const res = await fetchRawEconomy(config, opts);
+  if (!res.ok) {
+    return { ok: false, source: res.source, error: res.error, data: null };
+  }
+
+  const core = res.data?.core ?? {};
   const lines = Array.isArray(res.data?.lines) ? res.data.lines : [];
   const topCurrencies: CurrencyLine[] = [...lines]
     .sort((a, b) => (b.volumePrimaryValue ?? 0) - (a.volumePrimaryValue ?? 0))
     .slice(0, 10)
     .map((line) => ({
       id: line.id,
-      name: itemMeta.get(line.id)?.name || line.id,
+      name: res.itemMeta.get(line.id)?.name || line.id,
       primaryValue: line.primaryValue ?? null,
       volumePrimaryValue: line.volumePrimaryValue ?? null,
       maxVolumeCurrency: line.maxVolumeCurrency ?? null,
@@ -429,7 +472,7 @@ export async function fetchLiveEconomy(
     source: res.source,
     ageSec: res.ageSec,
     warning: res.warning,
-    league: targetLeague,
+    league: res.targetLeague,
     primaryCurrency: core.primary || "divine",
     ratesPerPrimary: core.rates ?? {},
     topCurrencies,
@@ -455,29 +498,22 @@ export async function lookupCurrencyPrice(
   }: { league?: string; force?: boolean; cacheOnly?: boolean; limit?: number } = {},
 ): Promise<CurrencyLookupResult> {
   const trimmed = query.trim();
-  const targetLeague = league || config.league;
+  const fallbackLeague = league || config.league;
   if (!trimmed) {
     return {
       ok: false,
       query,
-      league: targetLeague,
+      league: fallbackLeague,
       source: "error",
       error: "Currency search query cannot be empty.",
     };
   }
-  const url = `https://poe.ninja/poe2/api/economy/exchange/current/overview?league=${encodeURIComponent(targetLeague)}&type=Currency`;
-  const res = await fetchJsonCached<PoeNinjaEconomyApiResponse>(
-    config,
-    `economy_${targetLeague}`,
-    url,
-    5 * 60 * 1000,
-    { force, cacheOnly },
-  );
+  const res = await fetchRawEconomy(config, { league, force, cacheOnly });
   if (!res.ok) {
     return {
       ok: false,
       query: trimmed,
-      league: targetLeague,
+      league: res.targetLeague,
       source: res.source,
       error: res.error,
     };
@@ -485,10 +521,6 @@ export async function lookupCurrencyPrice(
 
   const core = res.data?.core ?? {};
   const primaryCurrency = core.primary || "divine";
-  const itemMeta = new Map<string, string>();
-  for (const item of [...(core.items ?? []), ...(res.data?.items ?? [])]) {
-    if (item && item.id && item.name) itemMeta.set(item.id, item.name);
-  }
   const lines = Array.isArray(res.data?.lines) ? res.data.lines : [];
   const lineById = new Map<string, PoeNinjaEconomyLine>();
   for (const line of lines) {
@@ -515,7 +547,7 @@ export async function lookupCurrencyPrice(
     seenIds.add(line.id);
     candidates.push({
       id: line.id,
-      name: itemMeta.get(line.id) || line.id,
+      name: res.itemMeta.get(line.id)?.name || line.id,
       line,
     });
   }
@@ -523,7 +555,7 @@ export async function lookupCurrencyPrice(
     candidates.push({
       id: primaryCurrency,
       name:
-        itemMeta.get(primaryCurrency) ||
+        res.itemMeta.get(primaryCurrency)?.name ||
         (primaryCurrency === "divine" ? "Divine Orb" : primaryCurrency),
       line: null,
     });
@@ -572,7 +604,7 @@ export async function lookupCurrencyPrice(
   return {
     ok: true,
     query: trimmed,
-    league: targetLeague,
+    league: res.targetLeague,
     source: res.source,
     ageSec: res.ageSec,
     warning: res.warning,
@@ -696,6 +728,17 @@ export function extractWikiInfoboxSummary(wikitext: string): string | null {
   return summary.length > 320 ? `${summary.slice(0, 317).trimEnd()}...` : summary;
 }
 
+function collectWikiRedirects(
+  redirects: Array<{ from?: string; to?: string }> | undefined,
+  redirectMap: Map<string, string>,
+): void {
+  for (const r of redirects ?? []) {
+    if (r.from && r.to) {
+      redirectMap.set(r.from.toLowerCase(), r.to.toLowerCase());
+    }
+  }
+}
+
 /**
  * Search poe2wiki.net via official MediaWiki API (cached for 1 hour).
  */
@@ -738,11 +781,7 @@ export async function searchPoe2Wiki(
     60 * 60 * 1000,
   );
   if (detailRes.ok && detailRes.data.query) {
-    for (const r of detailRes.data.query.redirects ?? []) {
-      if (r.from && r.to) {
-        redirectMap.set(r.from.toLowerCase(), r.to.toLowerCase());
-      }
-    }
+    collectWikiRedirects(detailRes.data.query.redirects, redirectMap);
     for (const page of Object.values(detailRes.data.query.pages ?? {})) {
       if (page.title && page.extract) {
         extractsByTitle.set(page.title.toLowerCase(), page.extract.trim());
@@ -765,11 +804,7 @@ export async function searchPoe2Wiki(
       60 * 60 * 1000,
     );
     if (revRes.ok && revRes.data.query) {
-      for (const r of revRes.data.query.redirects ?? []) {
-        if (r.from && r.to) {
-          redirectMap.set(r.from.toLowerCase(), r.to.toLowerCase());
-        }
-      }
+      collectWikiRedirects(revRes.data.query.redirects, redirectMap);
       for (const page of Object.values(revRes.data.query.pages ?? {})) {
         const wikitext = page.revisions?.[0]?.slots?.main?.["*"];
         if (!page.title || !wikitext) continue;
@@ -1093,12 +1128,6 @@ async function gggAuthenticatedGet<T>(config: CompanionConfig, apiPath: string):
 
 export async function fetchGggProfile(config: CompanionConfig): Promise<GggProfileResponse> {
   return gggAuthenticatedGet<GggProfileResponse>(config, "/profile");
-}
-
-export async function fetchGggCharacters(
-  config: CompanionConfig,
-): Promise<GggCharacterListResponse> {
-  return gggAuthenticatedGet<GggCharacterListResponse>(config, "/character/poe2");
 }
 
 export async function fetchGggCharacter(

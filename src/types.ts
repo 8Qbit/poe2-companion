@@ -706,7 +706,7 @@ export interface ProviderStatusEntry {
 export interface ProvidersStatus {
   localClientLog: { ready: boolean; source: string | null };
   localGameConfig: { ready: boolean; path: string | null };
-  windowsClipboard: { ready: boolean; helper: string };
+  windowsClipboard: { ready: boolean; command: string };
   gggOAuth: OAuthStatus & { ready: boolean; note: string };
   localBuildFallback: {
     ready: boolean;

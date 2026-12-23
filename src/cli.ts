@@ -20,13 +20,20 @@ import {
 } from "./local-client.ts";
 import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
+  VALID_BUILD_SYNC_SOURCES,
   buildUnifiedSnapshot,
   formatSnapshotMarkdown,
   getProvidersStatus,
   readActiveBuild,
   syncCharacter,
 } from "./sync.ts";
-import { formatTradeResultsMarkdown, searchTradeItems, searchTradeStats } from "./trade.ts";
+import {
+  VALID_TRADE_SORTS,
+  VALID_TRADE_STATUSES,
+  formatTradeResultsMarkdown,
+  searchTradeItems,
+  searchTradeStats,
+} from "./trade.ts";
 import type {
   BuildSyncSource,
   CompanionConfig,
@@ -36,31 +43,8 @@ import type {
   TradeStatFilterInput,
 } from "./types.ts";
 
-const VALID_SOURCES: ReadonlySet<BuildSyncSource> = new Set([
-  "auto",
-  "ggg-oauth",
-  "local-xml",
-  "clipboard",
-]);
-
-const VALID_TRADE_STATUS: ReadonlySet<TradeListingStatus> = new Set([
-  "securable",
-  "available",
-  "online",
-]);
-
-const VALID_TRADE_SORT: ReadonlySet<TradeSortField> = new Set([
-  "price",
-  "dps",
-  "pdps",
-  "edps",
-  "ar",
-  "ev",
-  "es",
-]);
-
 function isTradeSort(value: string): value is TradeSortField {
-  return VALID_TRADE_SORT.has(value as TradeSortField);
+  return VALID_TRADE_SORTS.has(value as TradeSortField);
 }
 
 interface ParsedCliArgs {
@@ -70,11 +54,11 @@ interface ParsedCliArgs {
 }
 
 function isBuildSyncSource(value: string): value is BuildSyncSource {
-  return VALID_SOURCES.has(value as BuildSyncSource);
+  return VALID_BUILD_SYNC_SOURCES.has(value as BuildSyncSource);
 }
 
 function isTradeStatus(value: string): value is TradeListingStatus {
-  return VALID_TRADE_STATUS.has(value as TradeListingStatus);
+  return VALID_TRADE_STATUSES.has(value as TradeListingStatus);
 }
 
 function parseArgs(argv: string[]): ParsedCliArgs {
@@ -312,7 +296,7 @@ async function main(): Promise<void> {
     const rawSource = typeof flags.source === "string" ? flags.source : "auto";
     if (!isBuildSyncSource(rawSource)) {
       console.error(
-        `Invalid --source "${rawSource}". Expected one of: ${Array.from(VALID_SOURCES).join(", ")}.`,
+        `Invalid --source "${rawSource}". Expected one of: ${Array.from(VALID_BUILD_SYNC_SOURCES).join(", ")}.`,
       );
       process.exitCode = 1;
       return;
@@ -389,7 +373,7 @@ async function main(): Promise<void> {
     const rawStatus = typeof flags.status === "string" ? flags.status : "securable";
     if (!isTradeStatus(rawStatus)) {
       console.error(
-        `Invalid --status "${rawStatus}". Expected one of: ${Array.from(VALID_TRADE_STATUS).join(", ")}.`,
+        `Invalid --status "${rawStatus}". Expected one of: ${Array.from(VALID_TRADE_STATUSES).join(", ")}.`,
       );
       process.exitCode = 1;
       return;
@@ -397,7 +381,7 @@ async function main(): Promise<void> {
     const rawSort = typeof flags.sort === "string" ? flags.sort : "price";
     if (!isTradeSort(rawSort)) {
       console.error(
-        `Invalid --sort "${rawSort}". Expected one of: ${Array.from(VALID_TRADE_SORT).join(", ")}.`,
+        `Invalid --sort "${rawSort}". Expected one of: ${Array.from(VALID_TRADE_SORTS).join(", ")}.`,
       );
       process.exitCode = 1;
       return;

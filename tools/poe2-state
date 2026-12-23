@@ -24,7 +24,7 @@ fi
 
 NODE_MAJOR="$("${NODE_BIN}" -p 'process.versions.node.split(".")[0]')"
 NODE_MINOR="$("${NODE_BIN}" -p 'process.versions.node.split(".")[1]')"
-if [ "${NODE_MAJOR}" -lt 22 ]; then
+if [ "${NODE_MAJOR}" -lt 22 ] || { [ "${NODE_MAJOR}" -eq 22 ] && [ "${NODE_MINOR}" -lt 18 ]; }; then
   echo "Error: Node.js >= 22.18 required, found $("${NODE_BIN}" -v) at ${NODE_BIN}." >&2
   exit 1
 fi

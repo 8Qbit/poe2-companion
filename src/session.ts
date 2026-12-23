@@ -1,4 +1,15 @@
-import { readClientLogRaw } from "./local-client.ts";
+import {
+  ACT_SCENE_RE,
+  IGNORED_SCENES,
+  RE_CONNECTED,
+  RE_DEATH,
+  RE_GEN_AREA,
+  RE_LEVEL_UP,
+  RE_LOG_LINE,
+  RE_SCENE,
+  RE_WHISPER,
+  readClientLogRaw,
+} from "./local-client.ts";
 import type {
   CompanionConfig,
   LevelUpEvent,
@@ -9,8 +20,6 @@ import type {
   ZoneCategory,
 } from "./types.ts";
 
-const IGNORED_SCENES = new Set(["(null)", "(unknown)", "Atlas"]);
-const ACT_SCENE_RE = /^Act\s+\d+$/i;
 const TOWN_NAMES = new Set([
   "clearfell encampment",
   "the ardura caravan",
@@ -19,14 +28,6 @@ const TOWN_NAMES = new Set([
   "kingsmarch",
   "the rogue harbour",
 ]);
-
-const RE_LOG_LINE = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[\w+\s+Client\s+\d+\]\s+(.*)$/;
-const RE_CONNECTED = /^Connected to ([^\s]+) in (\d+)ms\.?$/i;
-const RE_GEN_AREA = /^Generating level (\d+) area "([^"]+)" with seed (\d+)/i;
-const RE_SCENE = /^\[SCENE\] Set Source \[([^\]]+)\]/i;
-const RE_LEVEL_UP = /^:\s+(.+?)\s+\(([^)]+)\)\s+is now level (\d+)\s*$/i;
-const RE_DEATH = /^:\s+(.+?)\s+has been slain\.?\s*$/i;
-const RE_WHISPER = /^@(From|To)\s+([^:]+):\s*(.*)$/;
 
 interface OpenRun {
   name: string;
@@ -287,9 +288,7 @@ export function readSessionStats(
   if (override && stats.activeCharacter?.name.toLowerCase() !== override.toLowerCase()) {
     stats.activeCharacter = {
       name: override,
-      className: stats.activeCharacter?.name.toLowerCase() === override.toLowerCase()
-        ? stats.activeCharacter.className
-        : null,
+      className: null,
       level: null,
       deaths: 0,
     };

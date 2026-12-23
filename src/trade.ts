@@ -5,15 +5,34 @@ import {
   fetchWithTimeout,
   recordRateLimit,
 } from "./apis.ts";
+import { FRAME_TO_RARITY } from "./character.ts";
 import type {
   CompanionConfig,
   TradeItemMetrics,
   TradeListingItem,
+  TradeListingStatus,
   TradeResolvedStat,
   TradeSearchParams,
   TradeSearchResult,
+  TradeSortField,
   TradeStatEntry,
 } from "./types.ts";
+
+export const VALID_TRADE_STATUSES: ReadonlySet<TradeListingStatus> = new Set([
+  "securable",
+  "available",
+  "online",
+]);
+
+export const VALID_TRADE_SORTS: ReadonlySet<TradeSortField> = new Set([
+  "price",
+  "dps",
+  "pdps",
+  "edps",
+  "ar",
+  "ev",
+  "es",
+]);
 
 const CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   weapon: "weapon",
@@ -62,14 +81,6 @@ const CATEGORY_ALIASES: Readonly<Record<string, string>> = {
   dagger: "weapon.dagger",
   flail: "weapon.flail",
   talisman: "weapon.talisman",
-};
-
-const FRAME_TO_RARITY: Readonly<Record<number, string>> = {
-  0: "NORMAL",
-  1: "MAGIC",
-  2: "RARE",
-  3: "UNIQUE",
-  9: "RELIC",
 };
 
 /**

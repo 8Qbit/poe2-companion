@@ -22,5 +22,5 @@ You are an AI gaming companion for **Path of Exile 2** sessions (configured via 
 
 ## Environment (WSL + Native Windows Game)
 - Works best running in **WSL** (or native Linux) while **Path of Exile 2** runs on native Windows.
-- Use `tools/win-clipboard.sh` or `./tools/poe2-state clipboard` to read Windows clipboard items (`Ctrl+C` in-game) from WSL.
+- Use `./tools/poe2-state clipboard` to read Windows clipboard items (`Ctrl+C` in-game) from WSL.
 - Never commit `.env`, `.agents/plugins/poe2-companion/mcp_config.json`, `.runtime/`, OAuth tokens, or personal credentials to Git.

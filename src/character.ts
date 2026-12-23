@@ -77,7 +77,7 @@ const SLOT_MAP: Readonly<Record<string, string>> = {
   Belt: "Belt",
 };
 
-const FRAME_TO_RARITY: Readonly<Record<number, string>> = {
+export const FRAME_TO_RARITY: Readonly<Record<number, string>> = {
   0: "NORMAL",
   1: "MAGIC",
   2: "RARE",
@@ -653,7 +653,7 @@ export function parseBuildXml(
   };
 }
 
-function getAllMods(item: CharacterItem): string[] {
+export function getItemAllMods(item: CharacterItem): string[] {
   return [
     ...item.enchantMods,
     ...item.runeMods,
@@ -766,10 +766,6 @@ export function summarizeModLines(mods: string[]): ItemStatSummary {
   return sum;
 }
 
-export function getItemAllMods(item: CharacterItem): string[] {
-  return getAllMods(item);
-}
-
 /**
  * Pure local analysis of a CharacterBuildModel: gear resistance/stat totals, empty slots, and warnings.
  */
@@ -793,7 +789,7 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
 
   for (const item of build.equipment) {
     occupiedSlots.add(item.slot);
-    const mods = getAllMods(item);
+    const mods = getItemAllMods(item);
     const itemSum = summarizeModLines(mods);
     gearResistances.fire += itemSum.fireRes;
     gearResistances.cold += itemSum.coldRes;
@@ -929,9 +925,9 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
   const notes: string[] = [
     "Gear totals sum explicit/implicit/enchant/rune/crafted/fractured modifiers on equipped items only. Passive tree bonuses and campaign resistance penalties apply separately in-game.",
   ];
-  if (build.source === "local-xml" && build.reportedStats) {
+  if ((build.source === "local-xml" || build.source === "clipboard") && build.reportedStats) {
     notes.push(
-      "Snapshot includes pre-computed PlayerStat values embedded in the imported XML file.",
+      "Snapshot includes pre-computed PlayerStat values embedded in the imported XML/share-code build.",
     );
   }
 

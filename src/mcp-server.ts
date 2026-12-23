@@ -16,13 +16,20 @@ import {
 } from "./local-client.ts";
 import { formatSessionStatsMarkdown, readSessionStats } from "./session.ts";
 import {
+  VALID_BUILD_SYNC_SOURCES,
   buildUnifiedSnapshot,
   formatSnapshotMarkdown,
   getProvidersStatus,
   readActiveBuild,
   syncCharacter,
 } from "./sync.ts";
-import { formatTradeResultsMarkdown, searchTradeItems, searchTradeStats } from "./trade.ts";
+import {
+  VALID_TRADE_SORTS,
+  VALID_TRADE_STATUSES,
+  formatTradeResultsMarkdown,
+  searchTradeItems,
+  searchTradeStats,
+} from "./trade.ts";
 import type {
   BuildSyncSource,
   CompanionConfig,
@@ -32,29 +39,6 @@ import type {
 } from "./types.ts";
 
 const PROTOCOL_VERSION = "2024-11-05";
-
-const VALID_SOURCES: ReadonlySet<BuildSyncSource> = new Set([
-  "auto",
-  "ggg-oauth",
-  "local-xml",
-  "clipboard",
-]);
-
-const VALID_TRADE_STATUS: ReadonlySet<TradeListingStatus> = new Set([
-  "securable",
-  "available",
-  "online",
-]);
-
-const VALID_TRADE_SORT: ReadonlySet<TradeSortField> = new Set([
-  "price",
-  "dps",
-  "pdps",
-  "edps",
-  "ar",
-  "ev",
-  "es",
-]);
 
 type JsonRpcId = string | number | null;
 
@@ -423,21 +407,21 @@ function asBoolean(value: unknown, fallback: boolean): boolean {
 }
 
 function asSyncSource(value: unknown): BuildSyncSource {
-  if (typeof value === "string" && VALID_SOURCES.has(value as BuildSyncSource)) {
+  if (typeof value === "string" && VALID_BUILD_SYNC_SOURCES.has(value as BuildSyncSource)) {
     return value as BuildSyncSource;
   }
   return "auto";
 }
 
 function asTradeStatus(value: unknown): TradeListingStatus {
-  if (typeof value === "string" && VALID_TRADE_STATUS.has(value as TradeListingStatus)) {
+  if (typeof value === "string" && VALID_TRADE_STATUSES.has(value as TradeListingStatus)) {
     return value as TradeListingStatus;
   }
   return "securable";
 }
 
 function asTradeSort(value: unknown): TradeSortField | undefined {
-  if (typeof value === "string" && VALID_TRADE_SORT.has(value as TradeSortField)) {
+  if (typeof value === "string" && VALID_TRADE_SORTS.has(value as TradeSortField)) {
     return value as TradeSortField;
   }
   return undefined;

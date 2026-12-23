@@ -27,6 +27,8 @@ import type {
   BuildProviderSelection,
   BuildSnapshotOptions,
   BuildStatePreview,
+  BuildSyncSource,
+  CharacterBuildModel,
   CompanionConfig,
   ProviderStatusEntry,
   ProvidersStatus,
@@ -35,9 +37,27 @@ import type {
   StoredSyncState,
   SyncAttemptFailure,
   SyncCharacterOptions,
+  SyncCharacterSummary,
   SyncResult,
   UnifiedSnapshot,
 } from "./types.ts";
+
+export const VALID_BUILD_SYNC_SOURCES: ReadonlySet<BuildSyncSource> = new Set([
+  "auto",
+  "ggg-oauth",
+  "local-xml",
+  "clipboard",
+]);
+
+function summarizeBuild(build: CharacterBuildModel): SyncCharacterSummary {
+  return {
+    name: build.name,
+    class: build.ascendancy || build.className,
+    level: build.level,
+    league: build.league,
+    equippedCount: build.equipment.length,
+  };
+}
 
 function ensureDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true });
@@ -183,7 +203,7 @@ export function getProvidersStatus(config: CompanionConfig): ProvidersStatus {
     },
     windowsClipboard: {
       ready: isPowershellAvailable(),
-      helper: path.join(config.repoRoot, "tools", "win-clipboard.sh"),
+      command: "powershell.exe",
     },
     gggOAuth: {
       ready: oauth.tokenValid || oauth.canRefresh,
@@ -303,13 +323,7 @@ async function trySyncCandidate(
         sourceRef: "windows-clipboard",
         syncedAt: nowIso,
         cached: false,
-        characterSummary: {
-          name: build.name,
-          class: build.ascendancy || build.className,
-          level: build.level,
-          league: build.league,
-          equippedCount: build.equipment.length,
-        },
+        characterSummary: summarizeBuild(build),
         build,
         analysis,
       };
@@ -362,13 +376,7 @@ async function trySyncCandidate(
         rawJsonPath: outPath,
         syncedAt: nowIso,
         cached: false,
-        characterSummary: {
-          name: build.name,
-          class: build.ascendancy || build.className,
-          level: build.level,
-          league: build.league,
-          equippedCount: build.equipment.length,
-        },
+        characterSummary: summarizeBuild(build),
         build,
         analysis,
       };
@@ -401,13 +409,7 @@ async function trySyncCandidate(
       matchedActiveCharacter: selection.matchedCharacter,
       syncedAt: prevState.syncedAt,
       cached: true,
-      characterSummary: {
-        name: b.name,
-        class: b.ascendancy || b.className,
-        level: b.level,
-        league: b.league,
-        equippedCount: b.equipment.length,
-      },
+      characterSummary: summarizeBuild(b),
       build: b,
       analysis: prevActive.analysis,
     };
@@ -438,13 +440,7 @@ async function trySyncCandidate(
       matchedActiveCharacter: selection.matchedCharacter,
       syncedAt: nowIso,
       cached: false,
-      characterSummary: {
-        name: build.name,
-        class: build.ascendancy || build.className,
-        level: build.level,
-        league: build.league,
-        equippedCount: build.equipment.length,
-      },
+      characterSummary: summarizeBuild(build),
       build,
       analysis,
     };

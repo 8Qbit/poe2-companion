@@ -20,17 +20,17 @@ import type {
 } from "./types.ts";
 
 const TAIL_BYTES = 512 * 1024;
-const IGNORED_SCENES = new Set(["(null)", "(unknown)", "Atlas"]);
-const ACT_SCENE_RE = /^Act\s+\d+$/i;
+export const IGNORED_SCENES = new Set(["(null)", "(unknown)", "Atlas"]);
+export const ACT_SCENE_RE = /^Act\s+\d+$/i;
 
-const RE_LOG_LINE = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[\w+\s+Client\s+\d+\]\s+(.*)$/;
-const RE_CONNECTED = /^Connected to ([^\s]+) in (\d+)ms\.?$/i;
+export const RE_LOG_LINE = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[\w+\s+Client\s+\d+\]\s+(.*)$/;
+export const RE_CONNECTED = /^Connected to ([^\s]+) in (\d+)ms\.?$/i;
 const RE_ASYNC_CONNECT = /^Async connecting to ([^\s:]+)(?::\d+)?/i;
-const RE_GEN_AREA = /^Generating level (\d+) area "([^"]+)" with seed (\d+)/i;
-const RE_SCENE = /^\[SCENE\] Set Source \[([^\]]+)\]/i;
-const RE_LEVEL_UP = /^:\s+(.+?)\s+\(([^)]+)\)\s+is now level (\d+)\s*$/i;
-const RE_DEATH = /^:\s+(.+?)\s+has been slain\.?\s*$/i;
-const RE_WHISPER = /^@(From|To)\s+([^:]+):\s*(.*)$/;
+export const RE_GEN_AREA = /^Generating level (\d+) area "([^"]+)" with seed (\d+)/i;
+export const RE_SCENE = /^\[SCENE\] Set Source \[([^\]]+)\]/i;
+export const RE_LEVEL_UP = /^:\s+(.+?)\s+\(([^)]+)\)\s+is now level (\d+)\s*$/i;
+export const RE_DEATH = /^:\s+(.+?)\s+has been slain\.?\s*$/i;
+export const RE_WHISPER = /^@(From|To)\s+([^:]+):\s*(.*)$/;
 
 interface PendingAreaGen {
   areaLevel: number;
@@ -524,6 +524,21 @@ export function discoverLocalBuilds(
   config: Pick<CompanionConfig, "localBuildsDir" | "repoBuildsDir" | "myGamesDir">,
 ): LocalBuildInfo[] {
   const builds: LocalBuildInfo[] = [];
+  const pushBuildFile = (fullPath: string, fileName: string, kind: LocalBuildKind): void => {
+    try {
+      const stat = fs.statSync(fullPath);
+      builds.push({
+        name: path.basename(fileName, path.extname(fileName)),
+        path: fullPath,
+        kind,
+        mtimeIso: stat.mtime.toISOString(),
+        mtimeMs: stat.mtimeMs,
+        sizeBytes: stat.size,
+      });
+    } catch {
+      // Ignore transient file errors.
+    }
+  };
   const scanDir = (dir: string, ext: string, kind: LocalBuildKind): void => {
     if (!dir || !fs.existsSync(dir)) return;
     let entries: fs.Dirent[];
@@ -539,16 +554,7 @@ export function discoverLocalBuilds(
         try {
           for (const sub of fs.readdirSync(subDir, { withFileTypes: true })) {
             if (sub.isFile() && sub.name.toLowerCase().endsWith(ext)) {
-              const full = path.join(subDir, sub.name);
-              const stat = fs.statSync(full);
-              builds.push({
-                name: path.basename(sub.name, path.extname(sub.name)),
-                path: full,
-                kind,
-                mtimeIso: stat.mtime.toISOString(),
-                mtimeMs: stat.mtimeMs,
-                sizeBytes: stat.size,
-              });
+              pushBuildFile(path.join(subDir, sub.name), sub.name, kind);
             }
           }
         } catch {
@@ -557,20 +563,7 @@ export function discoverLocalBuilds(
         continue;
       }
       if (!entry.isFile() || !entry.name.toLowerCase().endsWith(ext)) continue;
-      const full = path.join(dir, entry.name);
-      try {
-        const stat = fs.statSync(full);
-        builds.push({
-          name: path.basename(entry.name, path.extname(entry.name)),
-          path: full,
-          kind,
-          mtimeIso: stat.mtime.toISOString(),
-          mtimeMs: stat.mtimeMs,
-          sizeBytes: stat.size,
-        });
-      } catch {
-        // Ignore transient file errors.
-      }
+      pushBuildFile(path.join(dir, entry.name), entry.name, kind);
     }
   };
 
