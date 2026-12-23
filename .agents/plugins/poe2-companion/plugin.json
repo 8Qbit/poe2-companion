@@ -1,8 +1,8 @@
 {
   "name": "poe2-companion",
   "displayName": "PoE 2 Companion",
-  "description": "Standalone, read-only Path of Exile 2 AI companion and universal MCP server: live Client.txt session/death/trade analytics, native build & Rune optimization, multi-slot Trade2 upgrade planning, craft-vs-buy, inventory triage, currency & wiki lookups, loot filter checks, and optional GGG OAuth 2.1 PKCE.",
-  "version": "0.5.0",
+  "description": "Standalone, read-only Path of Exile 2 AI companion, universal MCP server, and live local Web HUD: Client.txt session/death/trade analytics, build & Rune optimization, multi-slot Trade2 upgrade planning, craft-vs-buy, inventory triage, currency & wiki lookups, loot filter checks, and optional GGG OAuth 2.1 PKCE.",
+  "version": "0.6.0",
   "suggestedPrompts": [
     "Show my live PoE 2 game state and sync my active character",
     "Check current Divine and Exalted Orb rates in Conquerors of Wraeclast",

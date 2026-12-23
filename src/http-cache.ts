@@ -1,13 +1,15 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
   CacheEntrySummary,
   CachedFetchResult,
   CompanionConfig,
+  HudFeedEntry,
   RateLimitInfo,
 } from "./types.ts";
 
-export const PUBLIC_USER_AGENT = "poe2-companion/0.5 (+https://github.com/8Qbit/poe2-companion)";
+export const PUBLIC_USER_AGENT = "poe2-companion/0.6 (+https://github.com/8Qbit/poe2-companion)";
 export const REQUEST_TIMEOUT_MS = 10_000;
 const rateLimitCooldownUntilMs = new Map<string, number>();
 
@@ -67,6 +69,32 @@ export function sanitizeFileSegment(name: string | null | undefined): string {
     .replace(/[^a-zA-Z0-9._-]+/g, "_")
     .replace(/^[._]+|[._]+$/g, "");
   return cleaned || "character";
+}
+
+export function readHudFeed(
+  config: Pick<CompanionConfig, "hudFeedPath">,
+): HudFeedEntry[] {
+  const raw = readJsonOrNull<unknown>(config.hudFeedPath);
+  return Array.isArray(raw) ? (raw as HudFeedEntry[]) : [];
+}
+
+export function recordHudFeed(
+  config: Partial<Pick<CompanionConfig, "hudFeedPath">>,
+  entry: Omit<HudFeedEntry, "id" | "timestamp">,
+): void {
+  if (!config.hudFeedPath) return;
+  try {
+    const existing = readHudFeed({ hudFeedPath: config.hudFeedPath });
+    const next: HudFeedEntry = {
+      id: crypto.randomBytes(6).toString("hex"),
+      timestamp: new Date().toISOString(),
+      ...entry,
+    };
+    const merged = [next, ...existing].slice(0, 6);
+    writeJsonAtomic(config.hudFeedPath, merged);
+  } catch {
+    // Non-fatal if HUD feed write fails.
+  }
 }
 
 export function stripTrailingSlash(url: string): string {

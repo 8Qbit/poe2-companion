@@ -18,6 +18,7 @@ import {
   formatItemEvaluationMarkdown,
 } from "./evaluator.ts";
 import { formatBuildHistoryMarkdown, readBuildHistory } from "./history.ts";
+import { startHudServer } from "./hud.ts";
 import {
   discoverLocalBuilds,
   formatLootFilterMarkdown,
@@ -188,6 +189,8 @@ Commands:
       Show readiness of all standalone local, API, Trade2, Wiki, and OAuth providers.
   watch [--interval <sec>] [--auto-sync]
       Poll LatestClient.txt & local builds folder and refresh .runtime/live-state.json.
+  hud [--port 8790] [--host 127.0.0.1]
+      Start the live read-only local Companion Web HUD (SSE, 0 external dependencies).
   auth status [--verify] | login | draft-request [--email <addr>]
       Manage native GGG OAuth 2.1 + PKCE credentials (requires your own POE2_OAUTH_CLIENT_ID).`);
 }
@@ -676,6 +679,26 @@ async function main(): Promise<void> {
     } else {
       console.log(formatSnapshotMarkdown(snapshot));
     }
+    return;
+  }
+
+  if (cmd === "hud") {
+    const portRaw = flags.port !== undefined ? Number(flags.port) : 8790;
+    const port = Number.isFinite(portRaw) && portRaw >= 0 ? Math.trunc(portRaw) : 8790;
+    const host = typeof flags.host === "string" && flags.host.trim() ? flags.host.trim() : "127.0.0.1";
+    const running = await startHudServer(config, { host, port });
+    console.log(`[poe2-state hud] Live Companion HUD running at ${running.url}`);
+    console.log(
+      `[poe2-state hud] 1-monitor Borderless tip: msedge --app=${running.url} (or chrome --app=${running.url})`,
+    );
+    await new Promise<void>((resolve) => {
+      const stop = (): void => {
+        console.log("\n[poe2-state hud] Stopping...");
+        void running.close().finally(resolve);
+      };
+      process.once("SIGINT", stop);
+      process.once("SIGTERM", stop);
+    });
     return;
   }
 

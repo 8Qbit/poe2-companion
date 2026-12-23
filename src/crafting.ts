@@ -1,4 +1,5 @@
 import { lookupCurrencyPrice } from "./apis.ts";
+import { recordHudFeed } from "./http-cache.ts";
 import { parseClipboardItemText, readWindowsClipboardItem } from "./local-client.ts";
 import { readActiveBuild } from "./sync.ts";
 import { searchTradeItems } from "./trade.ts";
@@ -310,7 +311,7 @@ export async function estimateCraftVsBuy(
     );
   }
 
-  return {
+  const report: CraftVsBuyReport = {
     ok: true,
     targetLabel,
     slot: target.slot,
@@ -325,6 +326,20 @@ export async function estimateCraftVsBuy(
     recommendation,
     reasons,
   };
+  recordHudFeed(config, {
+    kind: "craft_check",
+    title: `Craft vs Buy: ${targetLabel}`,
+    subtitle: target.slot ? `${target.slot} • ilvl ${target.ilvl ?? "?"}` : `ilvl ${target.ilvl ?? "?"}`,
+    verdict: `${recommendation.toUpperCase()}${totalEstimatedExalted !== null ? ` • ~${totalEstimatedExalted} Ex` : ""}`,
+    tradeUrl: tradeComparableMinPrice?.tradeUrl,
+    items: actions.map((a) => ({
+      label: `${a.quantity}x ${a.currencyName}`,
+      price: a.totalExalted !== null ? `~${a.totalExalted} Ex` : undefined,
+      details: a.action,
+    })),
+    warnings: reasons,
+  });
+  return report;
 }
 
 export function formatCraftVsBuyMarkdown(report: CraftVsBuyReport): string {

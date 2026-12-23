@@ -26,7 +26,7 @@ export function buildOAuthUserAgent(
   config?: Pick<CompanionConfig, "oauthClientId"> | null,
 ): string {
   const clientId = config?.oauthClientId || "poe2-companion";
-  return `OAuth ${clientId}/0.5 (contact: https://github.com/8Qbit/poe2-companion)`;
+  return `OAuth ${clientId}/0.6 (contact: https://github.com/8Qbit/poe2-companion)`;
 }
 
 function readStoredToken(
@@ -115,7 +115,7 @@ export function draftOAuthRequestEmail({
       `- Redirect URI: ${redirectUri}`,
       "- Scopes required: account:profile, account:characters (read-only)",
       `- Contact email: ${contactEmail}`,
-      "- Usage: Standalone, strictly read-only character/build inspection (equipped gear, inventory, skills, passives via poe2-skilltree-export), Rune/build-history analysis, batch inventory triage, craft-vs-buy cost estimates, local Client.txt session/death/trade analytics, read-only loot filter checks, Ctrl+C item comparisons, cached currency/wiki lookups, and official Path of Exile 2 Trade2 upgrade searches running locally on each user's own computer via a cache-first MCP server (poe2://). Free, non-commercial, zero external tool dependencies, no central token storage, no gameplay automation, no memory reading, and respects all X-Rate-Limit-* headers.",
+      "- Usage: Standalone, strictly read-only character/build inspection (equipped gear, inventory, skills, passives via poe2-skilltree-export), Rune/build-history analysis, batch inventory triage, craft-vs-buy cost estimates, local Client.txt session/death/trade analytics, read-only loot filter checks, Ctrl+C item comparisons, cached currency/wiki lookups, an optional localhost read-only web HUD (127.0.0.1, zero game injection), and official Path of Exile 2 Trade2 upgrade searches running locally on each user's own computer via a cache-first MCP server (poe2://). Free, non-commercial, zero external tool dependencies, no central token storage, no gameplay automation, no memory reading, and respects all X-Rate-Limit-* headers.",
       "",
       "Thank you very much for your time!",
     ].join("\n"),

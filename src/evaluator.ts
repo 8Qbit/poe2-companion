@@ -1,4 +1,5 @@
 import { getItemAllMods, summarizeModLines } from "./character.ts";
+import { recordHudFeed } from "./http-cache.ts";
 import { parseClipboardItemText, readWindowsClipboardItem } from "./local-client.ts";
 import { readActiveBuild } from "./sync.ts";
 import { searchTradeItems } from "./trade.ts";
@@ -381,7 +382,7 @@ export async function evaluateClipboardItem(
     }
   }
 
-  return {
+  const evalResult: ItemEvaluationResult = {
     ok: true,
     clipboardItem: parsed,
     matchedSlot,
@@ -396,6 +397,19 @@ export async function evaluateClipboardItem(
     highlights,
     priceCheck,
   };
+  const label =
+    parsed.name && parsed.baseType && parsed.name !== parsed.baseType
+      ? `${parsed.name} (${parsed.baseType})`
+      : parsed.name ?? parsed.baseType ?? "Item";
+  recordHudFeed(config, {
+    kind: "clipboard_eval",
+    title: `Ctrl+C: ${label}`,
+    subtitle: matchedSlot ? `vs ${matchedSlot}` : parsed.itemClass ?? undefined,
+    verdict,
+    tradeUrl: priceCheck?.ok ? priceCheck.tradeUrl : undefined,
+    items: highlights.length > 0 ? [{ label, details: highlights.slice(0, 8).join(" | ") }] : undefined,
+  });
+  return evalResult;
 }
 
 export function formatItemEvaluationMarkdown(res: ItemEvaluationResult): string {

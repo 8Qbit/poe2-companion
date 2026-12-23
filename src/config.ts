@@ -97,6 +97,7 @@ export function loadConfig(
     liveStatePath: path.join(runtimeDir, "live-state.json"),
     syncStatePath: path.join(runtimeDir, "sync-state.json"),
     activeBuildPath: path.join(runtimeDir, "active-build.json"),
+    hudFeedPath: path.join(runtimeDir, "hud-feed.json"),
     league: get("POE2_LEAGUE", "Conquerors of Wraeclast"),
     winUser,
     gameDir,

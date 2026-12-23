@@ -1,5 +1,6 @@
 import { getItemAllMods, summarizeModLines } from "./character.ts";
 import { computeMetricDeltas, formatDeltaHighlights, formatMetricsLine } from "./evaluator.ts";
+import { recordHudFeed } from "./http-cache.ts";
 import { optimizeRunes } from "./runes.ts";
 import { loadActiveBuildWithPassives } from "./sync.ts";
 import { resolveCategory, searchTradeItems } from "./trade.ts";
@@ -467,7 +468,7 @@ export async function findBuildUpgrades(
       : plan.equippedItem.baseType
     : null;
 
-  return {
+  const result: UpgradeSearchResult = {
     ok: true,
     characterName: active.build.name,
     targetSlot: plan.targetSlot,
@@ -481,6 +482,24 @@ export async function findBuildUpgrades(
     tradeUrl: res.tradeUrl,
     candidates: ranked,
   };
+  recordHudFeed(config, {
+    kind: "upgrades",
+    title: `Upgrades: ${plan.targetSlot}`,
+    subtitle: `${active.build.name} • ${res.total} matches (${plan.focus})`,
+    tradeUrl: res.tradeUrl,
+    items: ranked.map((c) => {
+      const it = c.listing;
+      return {
+        label: it.name ? `${it.name} (${it.baseType})` : it.baseType,
+        price: it.price ? `${it.price.amount} ${it.price.currency}` : "unpriced",
+        badge: `score ${c.score}`,
+        details: c.highlights.slice(0, 6).join(" | "),
+        tradeUrl: res.tradeUrl,
+      };
+    }),
+    warnings: ranked.flatMap((c) => c.warnings).slice(0, 3),
+  });
+  return result;
 }
 
 export function formatUpgradeSearchMarkdown(res: UpgradeSearchResult): string {
@@ -724,7 +743,7 @@ export async function planResistanceFix(
   }
 
   const combo = selectBestSlotCombination(slotOptions, afterRuneResistances, totalBudget);
-  return {
+  const planResult: ResistancePlanResult = {
     ok: true,
     characterName: active.build.name,
     totalBudget,
@@ -738,6 +757,31 @@ export async function planResistanceFix(
     remainingDeficit: combo.remainingDeficit,
     warnings,
   };
+  recordHudFeed(config, {
+    kind: "resistance_plan",
+    title: `Res Plan (${totalBudget} ${priceCurrency})`,
+    subtitle: `F ${beforeResistances.fire}->${combo.projectedResistances.fire} / C ${beforeResistances.cold}->${combo.projectedResistances.cold} / L ${beforeResistances.lightning}->${combo.projectedResistances.lightning}`,
+    verdict:
+      combo.remainingDeficit === 0
+        ? `Capped • Est. ${combo.estimatedTotalCost} ${priceCurrency}`
+        : `Remaining ele deficit ${combo.remainingDeficit}%`,
+    items: [
+      ...runeRecommendations.slice(0, 3).map((r) => ({
+        label: `${r.slot}: ${r.currentRune ? `${r.currentRune} -> ` : ""}${r.suggestedRune}`,
+        badge: "RUNE",
+        details: r.reason,
+      })),
+      ...combo.picks.map((p) => ({
+        label: `${p.slot}: ${p.candidate.listing.name ?? p.candidate.listing.baseType}`,
+        price: p.candidate.listing.price ? `${p.candidate.listing.price.amount} ${p.candidate.listing.price.currency}` : "unpriced",
+        badge: `score ${p.candidate.score}`,
+        details: p.candidate.highlights.slice(0, 5).join(" | "),
+        tradeUrl: p.tradeUrl,
+      })),
+    ],
+    warnings,
+  });
+  return planResult;
 }
 
 export function formatResistancePlanMarkdown(res: ResistancePlanResult): string {

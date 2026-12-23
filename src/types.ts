@@ -8,6 +8,7 @@ export interface CompanionConfig {
   liveStatePath: string;
   syncStatePath: string;
   activeBuildPath: string;
+  hudFeedPath: string;
   league: string;
   winUser: string;
   gameDir: string;
@@ -1195,3 +1196,74 @@ export type CraftVsBuyReport =
       ok: false;
       error: string;
     };
+
+export type HudFeedKind = "upgrades" | "resistance_plan" | "clipboard_eval" | "craft_check" | "runes";
+
+export interface HudFeedItemCard {
+  label: string;
+  badge?: string;
+  price?: string;
+  details?: string;
+  tradeUrl?: string;
+}
+
+export interface HudFeedEntry {
+  id: string;
+  kind: HudFeedKind;
+  timestamp: string;
+  title: string;
+  subtitle?: string;
+  verdict?: string;
+  tradeUrl?: string;
+  items?: HudFeedItemCard[];
+  warnings?: string[];
+}
+
+export interface HudStatePayload {
+  generatedAt: string;
+  league: string;
+  clientRunning: boolean;
+  logUpdatedSecAgo: number | null;
+  activeCharacter: {
+    name: string;
+    className: string;
+    ascendancy: string | null;
+    level: number;
+    source: string;
+    syncedAt: string;
+  } | null;
+  resistances: {
+    fire: number;
+    cold: number;
+    lightning: number;
+    chaos: number;
+    overcaps: { fire: number; cold: number; lightning: number; chaos: number };
+    source: "snapshot" | "gear";
+  } | null;
+  vitals: {
+    life?: number;
+    es?: number;
+    mana?: number;
+    spiritFree?: number;
+    spiritTotal?: number;
+    dps?: number;
+    str?: number;
+    reqStr?: number;
+    dex?: number;
+    reqDex?: number;
+    int?: number;
+    reqInt?: number;
+  } | null;
+  keystones: string[];
+  warnings: string[];
+  runes: RuneOptimizationReport | null;
+  session: SessionStats;
+  economy: {
+    primaryCurrency: string;
+    exaltedPerDivine: number | null;
+    chaosPerDivine: number | null;
+    source: string;
+  } | null;
+  historyDiff: BuildHistoryDiff | null;
+  feed: HudFeedEntry[];
+}

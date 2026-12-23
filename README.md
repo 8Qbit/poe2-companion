@@ -111,6 +111,7 @@ On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Progr
 |---|---|---|
 | `.runtime/active-build.json` | Persistent until next sync | Parsed character model + resistance/stat totals, empty slots, and warnings. |
 | `.runtime/history/<char>.json` | Persistent (last 30 snapshots) | Deduplicated timestamped build progression history & upgrade diffs. |
+| `.runtime/hud-feed.json` | Persistent (last 6 cards) | Live AI Companion Feed cards displayed inside the Web HUD. |
 | `.runtime/live-state.json` | Updated on snapshot/watch | Latest unified live snapshot JSON. |
 | `.runtime/cache/economy_<league>.json` | 5 min (stale served if offline/`cacheOnly`) | `poe.ninja` live currency exchange rates. |
 | `.runtime/cache/poeninja_build_index_state.json` | 15 min | `poe.ninja` ladder class distribution. |
@@ -118,6 +119,16 @@ On native Windows (`win32`), `src/config.ts` automatically defaults to `C:\Progr
 | `.runtime/cache/wiki_*.json` | 1 hour | `poe2wiki.net` search results, extracts, and `{{Item}}` infobox revisions. |
 | `.runtime/cache/trade2_stats.json` | 24 hours | Official `/api/trade2/data/stats` stat definitions. |
 | `.runtime/cache/poe2_passive_tree_index.json` | 7 days | Compact (~310 KB) Keystone/Notable lookup index built from GGG's official `poe2-skilltree-export`. |
+
+## Live Companion HUD (Web / Overlay)
+Start the zero-dependency live dashboard (`node:http` + Server-Sent Events, strictly read-only, 0 game injection):
+```bash
+./tools/poe2-state hud
+# Open http://127.0.0.1:8790
+```
+- **2 monitors:** Keep `http://127.0.0.1:8790` open on your second screen (WSL2 forwards `127.0.0.1:8790` automatically to Windows).
+- **1 monitor (Borderless Windowed):** Launch a slim frameless window via `msedge --app=http://127.0.0.1:8790` (or `chrome --app=http://127.0.0.1:8790`) and toggle **Compact**.
+- Shows resistance bars with overcaps, Life/ES/Mana/Spirit/DPS, tight attribute warnings, Keystones, live ticking map timer, Death Profile & trade whispers, Rune recommendations, and live **AI Companion Feed** cards pushed automatically from `find_upgrades`, `plan_resistance_fix`, `evaluate_clipboard_item`, and `estimate_craft_vs_buy`.
 
 ## CLI Usage
 ```bash
@@ -183,6 +194,8 @@ src/
   runes.ts         # Rune & Soul Core tier/element swap optimizer (0 network calls)
   crafting.ts      # Craft vs. Buy currency cost estimator (poe.ninja vs Trade2)
   history.ts       # Deduplicated .runtime/history/ snapshots & upgrade diffs
+  hud.ts           # Localhost HTTP + SSE server for Live Companion Web HUD
+  hud-ui.ts        # Self-contained PoE 2 dark/gold HUD frontend (zero CDN deps)
   evaluator.ts     # Ctrl+C item evaluator, batch inventory triage & Trade2 price checks
   upgrades.ts      # Build-aware Trade2 upgrade planner & multi-slot resistance budget optimizer
   session.ts       # Map/zone session tracker, death danger profile & trade whisper parser

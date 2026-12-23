@@ -1,6 +1,6 @@
 {
   "name": "poe2-companion",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "100% standalone, zero-external-dependency Path of Exile 2 AI companion and universal MCP server (live client state, GGG OAuth 2.1, native build analysis, Trade2 upgrades, and Wiki lookups).",
   "type": "module",
@@ -19,7 +19,8 @@
     "test": "node --test test/*.test.ts",
     "check": "npm run typecheck && npm run build && npm test",
     "status": "node dist/cli.js status",
-    "snapshot": "node dist/cli.js snapshot"
+    "snapshot": "node dist/cli.js snapshot",
+    "hud": "node dist/cli.js hud"
   },
   "repository": {
     "type": "git",

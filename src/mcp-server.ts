@@ -1047,7 +1047,7 @@ async function handleRequest(msg: JsonRpcRequest): Promise<void> {
           resources: { subscribe: false, listChanged: false },
           prompts: { listChanged: false },
         },
-        serverInfo: { name: "poe2-companion", version: "0.5.0" },
+        serverInfo: { name: "poe2-companion", version: "0.6.0" },
       });
       return;
     }

@@ -45,9 +45,9 @@ test("parseRateLimitHeaders and proactive recordRateLimit enforce GGG policy/sta
   clearRateLimitState();
 });
 
-test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.5 tool", () => {
+test("buildOAuthUserAgent and draftOAuthRequestEmail reflect standalone v0.6 tool", () => {
   const ua = buildOAuthUserAgent({ oauthClientId: "poe2-test-client" });
-  assert.match(ua, /^OAuth poe2-test-client\/0\.5 \(contact: https:\/\/github\.com\/8Qbit\/poe2-companion\)$/);
+  assert.match(ua, /^OAuth poe2-test-client\/0\.6 \(contact: https:\/\/github\.com\/8Qbit\/poe2-companion\)$/);
 
   const draft = draftOAuthRequestEmail({ contactEmail: "dev@example.com" });
   assert.equal(draft.to, "oauth@grindinggear.com");

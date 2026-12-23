@@ -158,7 +158,7 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
 
     const init = responses.find((r) => r.id === 1);
     const serverInfo = init?.result?.serverInfo as { version?: string } | undefined;
-    assert.equal(serverInfo?.version, "0.5.0");
+    assert.equal(serverInfo?.version, "0.6.0");
     const caps = init?.result?.capabilities as Record<string, unknown> | undefined;
     assert.ok(caps?.tools);
     assert.ok(caps?.resources);
