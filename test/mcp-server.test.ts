@@ -111,6 +111,15 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
           method: "resources/read",
           params: { uri: "poe2://does-not-exist" },
         },
+        {
+          jsonrpc: "2.0",
+          id: 12,
+          method: "tools/call",
+          params: {
+            name: "lookup_currency_price",
+            arguments: { query: "greater jeweller", cacheOnly: true, format: "json" },
+          },
+        },
       ],
       {
         POE2_RUNTIME_DIR: tmpRuntime,
@@ -121,7 +130,7 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
       },
     );
 
-    assert.equal(responses.length, 11);
+    assert.equal(responses.length, 12);
 
     const init = responses.find((r) => r.id === 1);
     const caps = init?.result?.capabilities as Record<string, unknown> | undefined;
@@ -131,7 +140,14 @@ test("MCP server exposes poe2:// cache-first resources with 0 network calls", as
 
     const toolList = responses.find((r) => r.id === 8);
     const tools = toolList?.result?.tools as Array<{ name: string }> | undefined;
-    assert.equal(tools?.length, 12);
+    assert.equal(tools?.length, 13);
+    assert.ok(tools?.some((t) => t.name === "lookup_currency_price"));
+
+    const currCall = responses.find((r) => r.id === 12);
+    const currText = (currCall?.result?.content as Array<{ text: string }> | undefined)?.[0]?.text ?? "{}";
+    const currJson = JSON.parse(currText) as { ok?: boolean; source?: string };
+    assert.equal(currJson.ok, false);
+    assert.equal(currJson.source, "cache_miss");
 
     const promptList = responses.find((r) => r.id === 9);
     const prompts = promptList?.result?.prompts as Array<{ name: string }> | undefined;

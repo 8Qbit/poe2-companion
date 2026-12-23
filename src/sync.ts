@@ -274,6 +274,15 @@ async function trySyncCandidate(
         ? clip.raw
         : decodeBuildShareCode(clip.raw);
       const build = parseBuildXml(xml, resolvedChar || "Clipboard Build", "clipboard");
+      if (
+        !resolvedChar &&
+        prevActive &&
+        prevActive.build.name &&
+        prevActive.build.name !== "Clipboard Build" &&
+        prevActive.build.className === build.className
+      ) {
+        build.name = prevActive.build.name;
+      }
       const analysis = analyzeCharacterBuild(build);
       const stored: StoredSyncState = {
         providerUsed: "clipboard",

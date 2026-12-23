@@ -37,14 +37,15 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 |---|---|
 | `get_live_game_state` | Unified live snapshot: active character/zone/deaths/whispers from `LatestClient.txt`/`Client.txt`, loot filter, active Trade2 leagues, live `poe.ninja` economy & meta, and active build summary. Supports `cacheOnly: true` for guaranteed 0-network reads. |
 | `sync_active_character` | Syncs the active character natively from `ggg-oauth` (when configured), an optional local `.xml` export, or a build share code on the Windows clipboard. |
-| `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, empty core slots, warnings, equipped items, and skill groups. |
-| `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters, level/attribute caps, price cap, and returns affordable listings + a clickable Trade2 URL. |
+| `analyze_character_build` | Native build analysis: summed gear resistances (Fire/Cold/Lightning/Chaos), flat Life/ES/Mana/Attributes/MS/Spirit, embedded DPS/mana/overcap/attribute-margin stats, empty core slots, 0% weapon quality & gem anti-synergy warnings, equipped items, GGG OAuth `inventory` (when available), and skill groups with weapon-set tags. |
+| `search_trade_items` | Queries the official PoE 2 Trade2 marketplace (`/api/trade2/search` + `/fetch`) with category, natural-language stat filters (skips broken pseudo stats like Movement Speed), equipment filters (`minDps`, `minPdps`, `minEdps`, `minArmour`, `minEvasion`, `minEs`, `minSpirit`, `minBlock`), `sort`, level/attribute caps, relative or fixed-currency price caps, item metrics (`pDPS`/`DPS`/`APS`/`AR`/`EV`/`ES`/`Block`/`Spirit`), and a clickable Trade2 URL. |
 | `search_trade_stats` | Searches cached official Trade2 stat filter definitions (`/api/trade2/data/stats`). |
+| `lookup_currency_price` | Looks up current `poe.ninja` exchange prices (Exalted / Chaos / Divine) for any specific currency, orb, or fragment from the local economy cache (supports `cacheOnly: true`). |
 | `read_windows_clipboard_item` | Reads and parses a `Ctrl+C` item dump from the Windows clipboard (WSL interop safe). |
 | `evaluate_clipboard_item` | Compares a `Ctrl+C` item directly against the matching equipped slot (resistance/Life/ES/Mana/MS/attribute/Spirit deltas) with optional Trade2 price check (`checkPrice: true`). |
 | `get_session_stats` | Local zone/map session analytics from `LatestClient.txt`/`Client.txt` (combat vs town/hideout %, average run times, deaths, level-ups, whispers — 0 network calls). |
 | `inspect_loot_filter` | Read-only inspection of active loot filter status (account-synced or local `.filter`), load flag, and file age/version hints (0 network calls, never modifies game files). |
-| `lookup_poe2_wiki` | Queries `poe2wiki.net` via the official MediaWiki API (cached locally) for mechanics, gems, uniques, and currencies. |
+| `lookup_poe2_wiki` | Queries `poe2wiki.net` via the official MediaWiki API (cached locally, with `{{Item}}` infobox fallback when `extracts` is empty) for mechanics, gems, uniques, and currencies. |
 | `get_companion_status` | Reports readiness of all local, Trade2, Wiki, public API, and OAuth providers. |
 | `draft_ggg_oauth_request` | Generates a ready-to-send `oauth@grindinggear.com` Public Client registration email draft. |
 
@@ -85,11 +86,13 @@ Point any stdio MCP client to `dist/mcp-server.js`:
 # Analyze active character build (gear resistances, gaps, skills)
 ./tools/poe2-state analyze
 
-# Search official PoE 2 Trade2 for upgrades
+# Search official PoE 2 Trade2 for upgrades (supports DPS/Armour/sort & relative pricing)
 ./tools/poe2-state trade --category boots --stat "fire resistance:15" --max-level 8 --max-price 5 --currency exalted --limit 3
+./tools/poe2-state trade --category twomace --min-pdps 250 --sort pdps --max-level 71 --limit 3
 
-# Look up Trade2 stat IDs or poe2wiki.net articles
+# Look up Trade2 stat IDs, currency prices, or poe2wiki.net articles
 ./tools/poe2-state trade-stats "fire resistance"
+./tools/poe2-state currency "greater jeweller" --cache-only
 ./tools/poe2-state wiki "Fire Resistance"
 
 # Read a Ctrl+C item, compare it to your equipped slot (+ optional Trade2 price check), or import a build share code

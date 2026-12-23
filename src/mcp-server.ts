@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 import readline from "node:readline";
-import { draftOAuthRequestEmail, searchPoe2Wiki } from "./apis.ts";
+import {
+  draftOAuthRequestEmail,
+  formatCurrencyLookupMarkdown,
+  lookupCurrencyPrice,
+  searchPoe2Wiki,
+} from "./apis.ts";
 import { formatBuildAnalysisMarkdown } from "./character.ts";
 import { loadConfig } from "./config.ts";
 import { evaluateClipboardItem, formatItemEvaluationMarkdown } from "./evaluator.ts";
@@ -22,6 +27,7 @@ import type {
   BuildSyncSource,
   CompanionConfig,
   TradeListingStatus,
+  TradeSortField,
   TradeStatFilterInput,
 } from "./types.ts";
 
@@ -38,6 +44,16 @@ const VALID_TRADE_STATUS: ReadonlySet<TradeListingStatus> = new Set([
   "securable",
   "available",
   "online",
+]);
+
+const VALID_TRADE_SORT: ReadonlySet<TradeSortField> = new Set([
+  "price",
+  "dps",
+  "pdps",
+  "edps",
+  "ar",
+  "ev",
+  "es",
 ]);
 
 type JsonRpcId = string | number | null;
@@ -238,9 +254,26 @@ const TOOLS: McpToolDefinition[] = [
         maxStr: { type: "number" },
         maxDex: { type: "number" },
         maxInt: { type: "number" },
+        minDps: { type: "number", description: "Minimum total weapon DPS." },
+        minPdps: { type: "number", description: "Minimum weapon physical DPS (pDPS)." },
+        minEdps: { type: "number", description: "Minimum weapon elemental DPS (eDPS)." },
+        minArmour: { type: "number", description: "Minimum total Armour." },
+        minEvasion: { type: "number", description: "Minimum total Evasion Rating." },
+        minEs: { type: "number", description: "Minimum total Energy Shield." },
+        minSpirit: { type: "number", description: "Minimum Spirit." },
+        minBlock: { type: "number", description: "Minimum Block Chance (%)." },
         maxPrice: { type: "number" },
-        priceCurrency: { type: "string", default: "exalted" },
+        priceCurrency: {
+          type: "string",
+          description:
+            "Currency filter ('any' / omitted for relative cross-currency pricing, or 'exalted', 'chaos', 'divine', 'exalted_divine').",
+        },
         status: { type: "string", enum: ["securable", "available", "online"], default: "securable" },
+        sort: {
+          type: "string",
+          enum: ["price", "dps", "pdps", "edps", "ar", "ev", "es"],
+          default: "price",
+        },
         league: { type: "string" },
         limit: { type: "number", default: 5 },
         format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
@@ -317,12 +350,30 @@ const TOOLS: McpToolDefinition[] = [
   {
     name: "lookup_poe2_wiki",
     description:
-      "Search poe2wiki.net for Path of Exile 2 mechanics, items, skills, resistances, or currencies (cached locally).",
+      "Search poe2wiki.net for Path of Exile 2 mechanics, items, skills, or currencies (cached locally, with infobox fallback).",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string" },
         limit: { type: "number", default: 3 },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "lookup_currency_price",
+    description:
+      "Look up current poe.ninja exchange price (in Exalted, Chaos, and Divine) for any specific PoE 2 currency/orb/fragment (cached locally).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Currency name or id (e.g. 'greater jeweller', 'divine', 'chaos')." },
+        league: { type: "string" },
+        cacheOnly: { type: "boolean", default: false },
+        force: { type: "boolean", default: false },
+        limit: { type: "number", default: 5 },
+        format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
       },
       required: ["query"],
       additionalProperties: false,
@@ -383,6 +434,13 @@ function asTradeStatus(value: unknown): TradeListingStatus {
     return value as TradeListingStatus;
   }
   return "securable";
+}
+
+function asTradeSort(value: unknown): TradeSortField | undefined {
+  if (typeof value === "string" && VALID_TRADE_SORT.has(value as TradeSortField)) {
+    return value as TradeSortField;
+  }
+  return undefined;
 }
 
 function asStatFilters(value: unknown): TradeStatFilterInput[] {
@@ -486,9 +544,18 @@ async function callTool(
         maxStr: asNumber(args.maxStr),
         maxDex: asNumber(args.maxDex),
         maxInt: asNumber(args.maxInt),
+        minDps: asNumber(args.minDps),
+        minPdps: asNumber(args.minPdps),
+        minEdps: asNumber(args.minEdps),
+        minArmour: asNumber(args.minArmour),
+        minEvasion: asNumber(args.minEvasion),
+        minEs: asNumber(args.minEs),
+        minSpirit: asNumber(args.minSpirit),
+        minBlock: asNumber(args.minBlock),
         maxPrice: asNumber(args.maxPrice),
         priceCurrency: asString(args.priceCurrency),
         status: asTradeStatus(args.status),
+        sort: asTradeSort(args.sort),
         stats: asStatFilters(args.stats),
         limit: asNumber(args.limit),
       });
@@ -547,6 +614,20 @@ async function callTool(
         content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
         isError: !res.ok,
       };
+    }
+    case "lookup_currency_price": {
+      const query = asString(args.query) ?? "";
+      const res = await lookupCurrencyPrice(config, query, {
+        league: asString(args.league),
+        cacheOnly: asBoolean(args.cacheOnly, false),
+        force: asBoolean(args.force, false),
+        limit: asNumber(args.limit) ?? 5,
+      });
+      const text =
+        asString(args.format) === "json"
+          ? JSON.stringify(res, null, 2)
+          : formatCurrencyLookupMarkdown(res);
+      return { content: [{ type: "text", text }], isError: !res.ok };
     }
     case "get_companion_status": {
       const status = getProvidersStatus(config);

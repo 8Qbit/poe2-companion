@@ -9,6 +9,8 @@ import type {
   CachedFetchResult,
   CompanionConfig,
   CurrencyLine,
+  CurrencyLookupEntry,
+  CurrencyLookupResult,
   GggCharacterListResponse,
   GggCharacterPayload,
   GggProfileResponse,
@@ -78,7 +80,14 @@ interface PoeNinjaBuildIndexApiResponse {
 interface WikiQueryApiResponse {
   query?: {
     redirects?: Array<{ from?: string; to?: string }>;
-    pages?: Record<string, { title?: string; extract?: string }>;
+    pages?: Record<
+      string,
+      {
+        title?: string;
+        extract?: string;
+        revisions?: Array<{ slots?: { main?: { "*"?: string } } }>;
+      }
+    >;
   };
 }
 
@@ -427,6 +436,176 @@ export async function fetchLiveEconomy(
   };
 }
 
+function roundPrice(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value)) return null;
+  if (value === 0) return 0;
+  if (Math.abs(value) >= 100) return Math.round(value * 10) / 10;
+  if (Math.abs(value) >= 1) return Math.round(value * 100) / 100;
+  return Number(value.toPrecision(3));
+}
+
+export async function lookupCurrencyPrice(
+  config: Pick<CompanionConfig, "cacheDir" | "league">,
+  query: string,
+  {
+    league,
+    force = false,
+    cacheOnly = false,
+    limit = 5,
+  }: { league?: string; force?: boolean; cacheOnly?: boolean; limit?: number } = {},
+): Promise<CurrencyLookupResult> {
+  const trimmed = query.trim();
+  const targetLeague = league || config.league;
+  if (!trimmed) {
+    return {
+      ok: false,
+      query,
+      league: targetLeague,
+      source: "error",
+      error: "Currency search query cannot be empty.",
+    };
+  }
+  const url = `https://poe.ninja/poe2/api/economy/exchange/current/overview?league=${encodeURIComponent(targetLeague)}&type=Currency`;
+  const res = await fetchJsonCached<PoeNinjaEconomyApiResponse>(
+    config,
+    `economy_${targetLeague}`,
+    url,
+    5 * 60 * 1000,
+    { force, cacheOnly },
+  );
+  if (!res.ok) {
+    return {
+      ok: false,
+      query: trimmed,
+      league: targetLeague,
+      source: res.source,
+      error: res.error,
+    };
+  }
+
+  const core = res.data?.core ?? {};
+  const primaryCurrency = core.primary || "divine";
+  const itemMeta = new Map<string, string>();
+  for (const item of [...(core.items ?? []), ...(res.data?.items ?? [])]) {
+    if (item && item.id && item.name) itemMeta.set(item.id, item.name);
+  }
+  const lines = Array.isArray(res.data?.lines) ? res.data.lines : [];
+  const lineById = new Map<string, PoeNinjaEconomyLine>();
+  for (const line of lines) {
+    if (line && line.id) lineById.set(line.id, line);
+  }
+
+  const exPerDivine =
+    typeof core.rates?.exalted === "number" && core.rates.exalted > 0
+      ? core.rates.exalted
+      : lineById.get("exalted")?.primaryValue
+        ? 1 / Number(lineById.get("exalted")?.primaryValue)
+        : null;
+  const chaosPerDivine =
+    typeof core.rates?.chaos === "number" && core.rates.chaos > 0
+      ? core.rates.chaos
+      : lineById.get("chaos")?.primaryValue
+        ? 1 / Number(lineById.get("chaos")?.primaryValue)
+        : null;
+
+  const candidates: Array<{ id: string; name: string; line: PoeNinjaEconomyLine | null }> = [];
+  const seenIds = new Set<string>();
+  for (const line of lines) {
+    if (!line?.id) continue;
+    seenIds.add(line.id);
+    candidates.push({
+      id: line.id,
+      name: itemMeta.get(line.id) || line.id,
+      line,
+    });
+  }
+  if (!seenIds.has(primaryCurrency)) {
+    candidates.push({
+      id: primaryCurrency,
+      name:
+        itemMeta.get(primaryCurrency) ||
+        (primaryCurrency === "divine" ? "Divine Orb" : primaryCurrency),
+      line: null,
+    });
+  }
+
+  const normQuery = trimmed.toLowerCase().replace(/['’-]/g, " ").replace(/\s+/g, " ").trim();
+  const tokens = normQuery.split(" ").filter(Boolean);
+  const scored: Array<{ entry: CurrencyLookupEntry; score: number }> = [];
+
+  for (const cand of candidates) {
+    const idNorm = cand.id.toLowerCase().replace(/['’-]/g, " ").replace(/\s+/g, " ").trim();
+    const nameNorm = cand.name.toLowerCase().replace(/['’-]/g, " ").replace(/\s+/g, " ").trim();
+    const allMatch = tokens.every((tok) => idNorm.includes(tok) || nameNorm.includes(tok));
+    if (!allMatch) continue;
+
+    let score = 100;
+    if (nameNorm === normQuery || idNorm === normQuery) score += 200;
+    else if (nameNorm.startsWith(normQuery) || idNorm.startsWith(normQuery)) score += 80;
+    else if (nameNorm.includes(normQuery) || idNorm.includes(normQuery)) score += 40;
+    score -= Math.min(30, nameNorm.length);
+
+    const divVal = cand.line ? (cand.line.primaryValue ?? null) : 1;
+    const exVal = divVal !== null && exPerDivine !== null ? divVal * exPerDivine : null;
+    const chaosVal = divVal !== null && chaosPerDivine !== null ? divVal * chaosPerDivine : null;
+
+    scored.push({
+      score,
+      entry: {
+        id: cand.id,
+        name: cand.name,
+        divineValue: roundPrice(divVal),
+        exaltedValue: roundPrice(exVal),
+        chaosValue: roundPrice(chaosVal),
+        volumePrimaryValue: roundPrice(cand.line?.volumePrimaryValue ?? null),
+        totalChange7d: roundPrice(cand.line?.sparkline?.totalChange ?? null),
+      },
+    });
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.score - a.score || (b.entry.volumePrimaryValue ?? 0) - (a.entry.volumePrimaryValue ?? 0),
+  );
+  const clampedLimit = Math.min(Math.max(1, Math.trunc(limit)), 15);
+
+  return {
+    ok: true,
+    query: trimmed,
+    league: targetLeague,
+    source: res.source,
+    ageSec: res.ageSec,
+    warning: res.warning,
+    primaryCurrency,
+    matches: scored.slice(0, clampedLimit).map((s) => s.entry),
+  };
+}
+
+export function formatCurrencyLookupMarkdown(res: CurrencyLookupResult): string {
+  if (!res.ok) {
+    return `### Currency Lookup Error (${res.league})\n- Query: \`${res.query}\`\n- ${res.error}`;
+  }
+  const lines = [
+    `### Currency Price Lookup: "${res.query}" (${res.league}, \`${res.source}\`, ${res.ageSec}s old)`,
+  ];
+  if (res.warning) lines.push(`- Note: ${res.warning}`);
+  if (res.matches.length === 0) {
+    lines.push("", `No currency matched "${res.query}".`);
+    return lines.join("\n");
+  }
+  lines.push("");
+  for (const m of res.matches) {
+    const prices: string[] = [];
+    if (m.exaltedValue !== null) prices.push(`**${m.exaltedValue} Ex**`);
+    if (m.chaosValue !== null) prices.push(`**${m.chaosValue} Chaos**`);
+    if (m.divineValue !== null) prices.push(`${m.divineValue} Div`);
+    const trend =
+      m.totalChange7d !== null ? ` | 7d: ${m.totalChange7d >= 0 ? "+" : ""}${m.totalChange7d}%` : "";
+    lines.push(`- **${m.name}** (\`${m.id}\`): ${prices.join(" / ") || "n/a"}${trend}`);
+  }
+  return lines.join("\n");
+}
+
 export async function fetchMetaSnapshot(
   config: Pick<CompanionConfig, "cacheDir" | "league">,
   {
@@ -467,6 +646,54 @@ export async function fetchMetaSnapshot(
     totalIndexed: matched.total ?? 0,
     topClasses,
   };
+}
+
+function cleanWikitextValue(raw: string): string {
+  return raw
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/\{\{[^}]*\}\}/g, "")
+    .replace(/'''?/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function extractWikiInfoboxSummary(wikitext: string): string | null {
+  if (!wikitext || !wikitext.trim()) return null;
+  const fields = new Map<string, string>();
+  const lineRe = /^\|\s*([a-zA-Z0-9_]+)\s*=\s*(.+)$/gm;
+  let m: RegExpExecArray | null;
+  while ((m = lineRe.exec(wikitext)) !== null) {
+    const key = m[1]?.toLowerCase();
+    const val = m[2] ? cleanWikitextValue(m[2]) : "";
+    if (key && val && !fields.has(key)) {
+      fields.set(key, val);
+    }
+  }
+
+  const parts: string[] = [];
+  const classId = fields.get("class_id");
+  const gemTags = fields.get("gem_tags");
+  if (classId && gemTags) {
+    parts.push(`${classId} (${gemTags}).`);
+  } else if (classId) {
+    parts.push(`${classId}.`);
+  } else if (gemTags) {
+    parts.push(`Tags: ${gemTags}.`);
+  }
+
+  for (const key of ["gem_description", "stat_text", "explicit_stat_text", "help_text", "flavour_text"]) {
+    const val = fields.get(key);
+    if (val && !parts.some((p) => p.includes(val))) {
+      parts.push(val.endsWith(".") ? val : `${val}.`);
+      if (parts.join(" ").length >= 180) break;
+    }
+  }
+
+  const summary = parts.join(" ").replace(/\s+/g, " ").trim();
+  if (!summary) return null;
+  return summary.length > 320 ? `${summary.slice(0, 317).trimEnd()}...` : summary;
 }
 
 /**
@@ -519,6 +746,37 @@ export async function searchPoe2Wiki(
     for (const page of Object.values(detailRes.data.query.pages ?? {})) {
       if (page.title && page.extract) {
         extractsByTitle.set(page.title.toLowerCase(), page.extract.trim());
+      }
+    }
+  }
+
+  const missingTitles = titles.filter((title) => {
+    const key = title.toLowerCase();
+    const resolvedKey = redirectMap.get(key) ?? key;
+    return !extractsByTitle.get(resolvedKey) && !extractsByTitle.get(key);
+  });
+
+  if (missingTitles.length > 0) {
+    const revUrl = `https://www.poe2wiki.net/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&titles=${encodeURIComponent(missingTitles.join("|"))}&format=json`;
+    const revRes = await fetchJsonCached<WikiQueryApiResponse>(
+      config,
+      `wiki_rev_${missingTitles.join("_").toLowerCase()}`,
+      revUrl,
+      60 * 60 * 1000,
+    );
+    if (revRes.ok && revRes.data.query) {
+      for (const r of revRes.data.query.redirects ?? []) {
+        if (r.from && r.to) {
+          redirectMap.set(r.from.toLowerCase(), r.to.toLowerCase());
+        }
+      }
+      for (const page of Object.values(revRes.data.query.pages ?? {})) {
+        const wikitext = page.revisions?.[0]?.slots?.main?.["*"];
+        if (!page.title || !wikitext) continue;
+        const fallback = extractWikiInfoboxSummary(wikitext);
+        if (fallback) {
+          extractsByTitle.set(page.title.toLowerCase(), fallback);
+        }
       }
     }
   }

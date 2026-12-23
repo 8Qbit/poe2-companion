@@ -7,6 +7,7 @@ import {
 } from "./apis.ts";
 import type {
   CompanionConfig,
+  TradeItemMetrics,
   TradeListingItem,
   TradeResolvedStat,
   TradeSearchParams,
@@ -71,6 +72,14 @@ const FRAME_TO_RARITY: Readonly<Record<number, string>> = {
   9: "RELIC",
 };
 
+/**
+ * Pseudo stat IDs listed in PoE 2 /api/trade2/data/stats that currently match 0 items
+ * on live Trade2 searches (explicit equivalents should be chosen instead unless requested by exact ID).
+ */
+const BROKEN_PSEUDO_STATS: ReadonlySet<string> = new Set([
+  "pseudo.pseudo_increased_movement_speed",
+]);
+
 interface Trade2StatsApiResponse {
   result?: Array<{
     id?: string;
@@ -103,7 +112,16 @@ interface Trade2FetchListingRaw {
     frameType?: number;
     rarity?: string;
     ilvl?: number;
+    properties?: Array<{ name?: string; values?: Array<Array<string | number>> }>;
     requirements?: Array<{ name?: string; values?: Array<Array<string | number>> }>;
+    extended?: {
+      dps?: number;
+      pdps?: number;
+      edps?: number;
+      ar?: number;
+      ev?: number;
+      es?: number;
+    };
     implicitMods?: RawTradeMod[];
     explicitMods?: RawTradeMod[];
     enchantMods?: RawTradeMod[];
@@ -212,8 +230,11 @@ export function matchTradeStats(
     ) {
       score += 80;
     }
-    if (entry.type === "pseudo") score += 45;
-    else if (entry.type === "explicit") score += 20;
+    if (entry.type === "pseudo") {
+      score += BROKEN_PSEUDO_STATS.has(idLower) ? -60 : 45;
+    } else if (entry.type === "explicit") {
+      score += 20;
+    }
     // Penalize indirect stats like "Penetrates", "Presence", "Maximum ... Resistance" unless asked.
     if (/penetrat|presence|enemies|reduced|against|nearby|allies|minions/.test(textLower)) {
       if (!tokens.some((t) => textLower.includes(t) && /penetrat|presence|enemies|reduced|minion|allies/.test(t))) {
@@ -279,11 +300,44 @@ export function buildTradeSearchPayload(
     filters.req_filters = { filters: reqFilters };
   }
 
+  const eqFilters: Record<string, unknown> = {};
+  if (typeof params.minDps === "number" && Number.isFinite(params.minDps)) {
+    eqFilters.dps = { min: params.minDps };
+  }
+  if (typeof params.minPdps === "number" && Number.isFinite(params.minPdps)) {
+    eqFilters.pdps = { min: params.minPdps };
+  }
+  if (typeof params.minEdps === "number" && Number.isFinite(params.minEdps)) {
+    eqFilters.edps = { min: params.minEdps };
+  }
+  if (typeof params.minArmour === "number" && Number.isFinite(params.minArmour)) {
+    eqFilters.ar = { min: params.minArmour };
+  }
+  if (typeof params.minEvasion === "number" && Number.isFinite(params.minEvasion)) {
+    eqFilters.ev = { min: params.minEvasion };
+  }
+  if (typeof params.minEs === "number" && Number.isFinite(params.minEs)) {
+    eqFilters.es = { min: params.minEs };
+  }
+  if (typeof params.minSpirit === "number" && Number.isFinite(params.minSpirit)) {
+    eqFilters.spirit = { min: params.minSpirit };
+  }
+  if (typeof params.minBlock === "number" && Number.isFinite(params.minBlock)) {
+    eqFilters.block = { min: params.minBlock };
+  }
+  if (Object.keys(eqFilters).length > 0) {
+    filters.equipment_filters = { filters: eqFilters };
+  }
+
   if (typeof params.maxPrice === "number" && Number.isFinite(params.maxPrice)) {
-    const currency = (params.priceCurrency || "exalted").trim().toLowerCase();
+    const rawCurrency = params.priceCurrency?.trim().toLowerCase() ?? "";
+    const priceFilter: Record<string, unknown> = { max: params.maxPrice };
+    if (rawCurrency && rawCurrency !== "any" && rawCurrency !== "relative") {
+      priceFilter.option = rawCurrency;
+    }
     filters.trade_filters = {
       filters: {
-        price: { max: params.maxPrice, option: currency },
+        price: priceFilter,
       },
     };
   }
@@ -309,10 +363,77 @@ export function buildTradeSearchPayload(
     query.filters = filters;
   }
 
+  const sortField = params.sort ?? "price";
+  const sort: Record<string, "asc" | "desc"> =
+    sortField === "price" ? { price: "asc" } : { [sortField]: "desc" };
+
   return {
     query,
-    sort: { price: "asc" },
+    sort,
   };
+}
+
+function stripMarkup(raw: string): string {
+  return raw
+    .replace(/\[(?:[^\]|]+\|)?([^\]]+)\]/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractPropMetric(
+  props: Array<{ name?: string; values?: Array<Array<string | number>> }> | undefined,
+  nameRegex: RegExp,
+): number | undefined {
+  if (!Array.isArray(props)) return undefined;
+  const prop = props.find((p) => nameRegex.test(stripMarkup(String(p?.name ?? ""))));
+  const raw = prop?.values?.[0]?.[0];
+  if (raw === undefined || raw === null) return undefined;
+  const match = /-?\d+(?:\.\d+)?/.exec(String(raw));
+  if (!match || match[0] === undefined) return undefined;
+  const n = Number(match[0]);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function extractItemMetrics(item: Trade2FetchListingRaw["item"]): TradeItemMetrics | undefined {
+  if (!item) return undefined;
+  const ext = item.extended;
+  const props = item.properties;
+  const metrics: TradeItemMetrics = {};
+
+  if (typeof ext?.dps === "number" && Number.isFinite(ext.dps)) metrics.dps = Math.round(ext.dps * 10) / 10;
+  if (typeof ext?.pdps === "number" && Number.isFinite(ext.pdps)) metrics.pdps = Math.round(ext.pdps * 10) / 10;
+  if (typeof ext?.edps === "number" && Number.isFinite(ext.edps)) metrics.edps = Math.round(ext.edps * 10) / 10;
+
+  const aps = extractPropMetric(props, /^attacks per second$/i);
+  if (aps !== undefined) metrics.aps = aps;
+  const crit = extractPropMetric(props, /^critical (?:hit |strike )?chance$/i);
+  if (crit !== undefined) metrics.crit = crit;
+
+  const armour =
+    typeof ext?.ar === "number" && Number.isFinite(ext.ar)
+      ? Math.round(ext.ar)
+      : extractPropMetric(props, /^armour$/i);
+  if (armour !== undefined) metrics.armour = armour;
+
+  const evasion =
+    typeof ext?.ev === "number" && Number.isFinite(ext.ev)
+      ? Math.round(ext.ev)
+      : extractPropMetric(props, /^evasion rating$/i);
+  if (evasion !== undefined) metrics.evasion = evasion;
+
+  const es =
+    typeof ext?.es === "number" && Number.isFinite(ext.es)
+      ? Math.round(ext.es)
+      : extractPropMetric(props, /^energy shield$/i);
+  if (es !== undefined) metrics.es = es;
+
+  const block = extractPropMetric(props, /^block chance$/i);
+  if (block !== undefined) metrics.block = block;
+
+  const spirit = extractPropMetric(props, /^spirit$/i);
+  if (spirit !== undefined) metrics.spirit = spirit;
+
+  return Object.keys(metrics).length > 0 ? metrics : undefined;
 }
 
 function extractLevelReq(item: Trade2FetchListingRaw["item"]): number | null {
@@ -491,6 +612,7 @@ export async function searchTradeItems(
         enchants: normalizeTradeMods(item?.enchantMods),
         runes: normalizeTradeMods(item?.runeMods),
         corrupted: Boolean(item?.corrupted),
+        metrics: extractItemMetrics(item),
       };
     });
 
@@ -548,7 +670,21 @@ export function formatTradeResultsMarkdown(res: TradeSearchResult): string {
     const price = item.price ? `${item.price.amount} ${item.price.currency}` : "unpriced";
     const fee = item.goldFee !== null ? ` | fee ${item.goldFee.toLocaleString("en-US")} gold` : "";
     const lvl = item.levelReq !== null ? ` | req Lv ${item.levelReq}` : "";
-    lines.push(`${idx + 1}. ${label} [${item.rarity}] — **${price}**${fee}${lvl}${item.corrupted ? " | Corrupted" : ""}`);
+    const metricParts: string[] = [];
+    if (item.metrics?.pdps !== undefined) metricParts.push(`pDPS ${item.metrics.pdps}`);
+    if (item.metrics?.dps !== undefined && item.metrics.dps !== item.metrics.pdps) {
+      metricParts.push(`DPS ${item.metrics.dps}`);
+    }
+    if (item.metrics?.aps !== undefined) metricParts.push(`APS ${item.metrics.aps}`);
+    if (item.metrics?.armour !== undefined) metricParts.push(`AR ${item.metrics.armour}`);
+    if (item.metrics?.evasion !== undefined) metricParts.push(`EV ${item.metrics.evasion}`);
+    if (item.metrics?.es !== undefined) metricParts.push(`ES ${item.metrics.es}`);
+    if (item.metrics?.block !== undefined) metricParts.push(`Block ${item.metrics.block}%`);
+    if (item.metrics?.spirit !== undefined) metricParts.push(`Spirit ${item.metrics.spirit}`);
+    const metricsStr = metricParts.length > 0 ? ` | ${metricParts.join(", ")}` : "";
+    lines.push(
+      `${idx + 1}. ${label} [${item.rarity}] — **${price}**${fee}${lvl}${metricsStr}${item.corrupted ? " | Corrupted" : ""}`,
+    );
     const allMods = [...item.enchants, ...item.runes, ...item.implicits, ...item.explicits];
     if (allMods.length > 0) {
       lines.push(`   - ${allMods.slice(0, 6).join(" | ")}`);

@@ -208,6 +208,35 @@ export interface CurrencyLine {
   totalChange7d: number | null;
 }
 
+export interface CurrencyLookupEntry {
+  id: string;
+  name: string;
+  divineValue: number | null;
+  exaltedValue: number | null;
+  chaosValue: number | null;
+  volumePrimaryValue: number | null;
+  totalChange7d: number | null;
+}
+
+export type CurrencyLookupResult =
+  | {
+      ok: true;
+      query: string;
+      league: string;
+      source: "live" | "cache" | "stale_cache";
+      ageSec: number;
+      warning?: string;
+      primaryCurrency: string;
+      matches: CurrencyLookupEntry[];
+    }
+  | {
+      ok: false;
+      query: string;
+      league: string;
+      source: "error" | "cache_miss";
+      error: string;
+    };
+
 export type LiveEconomyResult =
   | {
       ok: true;
@@ -283,6 +312,7 @@ export interface TradeStatFilterInput {
 }
 
 export type TradeListingStatus = "securable" | "available" | "online";
+export type TradeSortField = "price" | "dps" | "pdps" | "edps" | "ar" | "ev" | "es";
 
 export interface TradeSearchParams {
   league?: string;
@@ -294,11 +324,33 @@ export interface TradeSearchParams {
   maxStr?: number;
   maxDex?: number;
   maxInt?: number;
+  minDps?: number;
+  minPdps?: number;
+  minEdps?: number;
+  minArmour?: number;
+  minEvasion?: number;
+  minEs?: number;
+  minSpirit?: number;
+  minBlock?: number;
   maxPrice?: number;
   priceCurrency?: string;
   status?: TradeListingStatus;
+  sort?: TradeSortField;
   stats?: TradeStatFilterInput[];
   limit?: number;
+}
+
+export interface TradeItemMetrics {
+  dps?: number;
+  pdps?: number;
+  edps?: number;
+  aps?: number;
+  crit?: number;
+  armour?: number;
+  evasion?: number;
+  es?: number;
+  block?: number;
+  spirit?: number;
 }
 
 export interface TradeResolvedStat {
@@ -325,6 +377,7 @@ export interface TradeListingItem {
   enchants: string[];
   runes: string[];
   corrupted: boolean;
+  metrics?: TradeItemMetrics;
 }
 
 export type TradeSearchResult =
@@ -439,6 +492,7 @@ export interface GggCharacterData {
   level?: number;
   league?: string;
   equipment?: GggItem[];
+  inventory?: GggItem[];
   skills?: GggSkillEntry[];
   passives?: GggCharacterPassives;
   [key: string]: unknown;
@@ -489,6 +543,8 @@ export interface CharacterGem {
 export interface CharacterSkillGroup {
   slot: string | null;
   source?: string | null;
+  weaponSets?: number[];
+  enabled?: boolean;
   gems: CharacterGem[];
 }
 
@@ -501,6 +557,7 @@ export interface CharacterBuildModel {
   league: string | null;
   fetchedAt: string;
   equipment: CharacterItem[];
+  inventory?: CharacterItem[];
   skillGroups: CharacterSkillGroup[];
   passiveNodeIds: number[];
   passiveCount: number;

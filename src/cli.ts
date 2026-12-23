@@ -2,7 +2,9 @@
 import {
   draftOAuthRequestEmail,
   fetchGggProfile,
+  formatCurrencyLookupMarkdown,
   getOAuthStatus,
+  lookupCurrencyPrice,
   searchPoe2Wiki,
   startOAuthLogin,
 } from "./apis.ts";
@@ -30,6 +32,7 @@ import type {
   CompanionConfig,
   ProviderStatusEntry,
   TradeListingStatus,
+  TradeSortField,
   TradeStatFilterInput,
 } from "./types.ts";
 
@@ -45,6 +48,20 @@ const VALID_TRADE_STATUS: ReadonlySet<TradeListingStatus> = new Set([
   "available",
   "online",
 ]);
+
+const VALID_TRADE_SORT: ReadonlySet<TradeSortField> = new Set([
+  "price",
+  "dps",
+  "pdps",
+  "edps",
+  "ar",
+  "ev",
+  "es",
+]);
+
+function isTradeSort(value: string): value is TradeSortField {
+  return VALID_TRADE_SORT.has(value as TradeSortField);
+}
 
 interface ParsedCliArgs {
   positional: string[];
@@ -120,11 +137,15 @@ Commands:
   analyze [--json] [--sync]
       Show native build analysis (gear resistances, stat totals, empty slots, warnings, skills).
   trade [--category <slot>] [--stat "<name>[:min]"]... [--max-level <n>] [--max-price <n>]
-        [--currency exalted|chaos|divine] [--rarity normal|magic|rare|unique]
+        [--currency any|exalted|chaos|divine|exalted_divine] [--rarity normal|magic|rare|unique]
+        [--min-dps <n>] [--min-pdps <n>] [--min-edps <n>] [--min-armour <n>] [--min-evasion <n>]
+        [--min-es <n>] [--min-spirit <n>] [--min-block <n>] [--sort price|dps|pdps|edps|ar|ev|es]
         [--status securable|available|online] [--limit <n>] [--league <name>] [--json]
       Search official PoE 2 Trade2 marketplace for matching upgrades.
   trade-stats <query> [--limit <n>] [--json]
       Search official Trade2 stat filter definitions.
+  currency <query> [--league <name>] [--cache-only|--offline] [--force] [--limit <n>] [--json]
+      Look up poe.ninja exchange price (Exalted / Chaos / Divine) for any currency or orb.
   wiki <query> [--limit <n>] [--json]
       Search poe2wiki.net for mechanics, items, skills, or gems.
   clipboard [--json]
@@ -373,6 +394,14 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
+    const rawSort = typeof flags.sort === "string" ? flags.sort : "price";
+    if (!isTradeSort(rawSort)) {
+      console.error(
+        `Invalid --sort "${rawSort}". Expected one of: ${Array.from(VALID_TRADE_SORT).join(", ")}.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
     const numFlag = (k: string): number | undefined => {
       const v = flags[k];
       if (typeof v !== "string") return undefined;
@@ -388,9 +417,18 @@ async function main(): Promise<void> {
       maxStr: numFlag("max-str"),
       maxDex: numFlag("max-dex"),
       maxInt: numFlag("max-int"),
+      minDps: numFlag("min-dps"),
+      minPdps: numFlag("min-pdps"),
+      minEdps: numFlag("min-edps"),
+      minArmour: numFlag("min-armour"),
+      minEvasion: numFlag("min-evasion"),
+      minEs: numFlag("min-es"),
+      minSpirit: numFlag("min-spirit"),
+      minBlock: numFlag("min-block"),
       maxPrice: numFlag("max-price"),
       priceCurrency: typeof flags.currency === "string" ? flags.currency : undefined,
       status: rawStatus,
+      sort: rawSort,
       stats,
       limit: numFlag("limit"),
     });
@@ -398,6 +436,29 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(res, null, 2));
     } else {
       console.log(formatTradeResultsMarkdown(res));
+      if (!res.ok) process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (cmd === "currency") {
+    const query = positional.slice(1).join(" ").trim();
+    if (!query) {
+      console.error("Usage: tools/poe2-state currency <query>");
+      process.exitCode = 1;
+      return;
+    }
+    const limit = flags.limit !== undefined ? Number(flags.limit) : 5;
+    const res = await lookupCurrencyPrice(config, query, {
+      league: typeof flags.league === "string" ? flags.league : undefined,
+      cacheOnly: Boolean(flags["cache-only"] || flags.offline),
+      force: Boolean(flags.force),
+      limit: Number.isFinite(limit) ? limit : 5,
+    });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(formatCurrencyLookupMarkdown(res));
       if (!res.ok) process.exitCode = 1;
     }
     return;

@@ -116,8 +116,20 @@ const TRACKED_PLAYER_STATS: ReadonlySet<string> = new Set([
   "ColdResist",
   "LightningResist",
   "ChaosResist",
+  "FireResistOverCap",
+  "ColdResistOverCap",
+  "LightningResistOverCap",
+  "ChaosResistOverCap",
   "TotalEHP",
+  "TotalDPS",
+  "AverageDamage",
   "CombinedDPS",
+  "Speed",
+  "HitChance",
+  "CritChance",
+  "ManaCost",
+  "ManaPerSecondCost",
+  "ManaRegenRecovery",
   "Armour",
   "Evasion",
 ]);
@@ -270,6 +282,14 @@ export function normalizeGggCharacter(
   }
   const passiveNodeIds = Array.from(nodeSet);
 
+  const inventory: CharacterItem[] = [];
+  if (Array.isArray(character.inventory)) {
+    for (const item of character.inventory) {
+      if (!item || typeof item !== "object") continue;
+      inventory.push(normalizeGggItem(item, "Inventory"));
+    }
+  }
+
   return {
     source: "ggg-oauth",
     name: String(character.name ?? fallbackName).trim() || fallbackName,
@@ -279,6 +299,7 @@ export function normalizeGggCharacter(
     league: character.league ? String(character.league) : null,
     fetchedAt: new Date().toISOString(),
     equipment,
+    ...(inventory.length > 0 ? { inventory } : {}),
     skillGroups,
     passiveNodeIds,
     passiveCount: passiveNodeIds.length,
@@ -482,7 +503,7 @@ export function parseBuildXml(
   const level = Math.max(1, Number(buildAttrs.level || 1));
 
   const reportedStats: Record<string, number> = {};
-  const statRe = /<PlayerStat\s+([^>]*?)\/>/g;
+  const statRe = /<PlayerStat\s+([^>]*?)\/?>/g;
   let statMatch: RegExpExecArray | null;
   while ((statMatch = statRe.exec(xml)) !== null) {
     const attrs = parseXmlAttrs(statMatch[1] ?? "");
@@ -495,11 +516,12 @@ export function parseBuildXml(
 
   // Extract items by numeric id.
   const itemsById = new Map<string, string>();
-  const itemRe = /<Item\s+id="(\d+)"[^>]*>([\s\S]*?)<\/Item>/g;
+  const itemRe = /<Item\s+([^>]*)>([\s\S]*?)<\/Item>/g;
   let itemMatch: RegExpExecArray | null;
   while ((itemMatch = itemRe.exec(xml)) !== null) {
-    if (itemMatch[1] !== undefined && itemMatch[2] !== undefined) {
-      itemsById.set(itemMatch[1], itemMatch[2]);
+    const itemId = parseXmlAttrs(itemMatch[1] ?? "").id;
+    if (itemId && itemMatch[2] !== undefined) {
+      itemsById.set(itemId, itemMatch[2]);
     }
   }
 
@@ -525,7 +547,7 @@ export function parseBuildXml(
   const itemSetBody = chosenItemSetBody || firstItemSetBody;
 
   const equipment: CharacterItem[] = [];
-  const slotRe = /<Slot\s+([^>]*?)\/>/g;
+  const slotRe = /<Slot\s+([^>]*?)\/?>/g;
   let slotMatch: RegExpExecArray | null;
   while ((slotMatch = slotRe.exec(itemSetBody)) !== null) {
     const attrs = parseXmlAttrs(slotMatch[1] ?? "");
@@ -563,7 +585,7 @@ export function parseBuildXml(
   while ((skMatch = skillRe.exec(skillSetBody)) !== null) {
     const skAttrs = parseXmlAttrs(skMatch[1] ?? "");
     const gems: CharacterGem[] = [];
-    const gemRe = /<Gem\s+([^>]*?)\/>/g;
+    const gemRe = /<Gem\s+([^>]*?)\/?>/g;
     let gMatch: RegExpExecArray | null;
     while ((gMatch = gemRe.exec(skMatch[2] ?? "")) !== null) {
       const gAttrs = parseXmlAttrs(gMatch[1] ?? "");
@@ -578,9 +600,15 @@ export function parseBuildXml(
       });
     }
     if (gems.length > 0) {
+      const weaponSets: number[] = [];
+      if (skAttrs.set1 === "true") weaponSets.push(1);
+      if (skAttrs.set2 === "true") weaponSets.push(2);
+      if (skAttrs.set3 === "true") weaponSets.push(3);
       skillGroups.push({
         slot: skAttrs.slot || null,
         source: skAttrs.source || null,
+        ...(weaponSets.length > 0 ? { weaponSets } : {}),
+        enabled: skAttrs.enabled !== "false",
         gems,
       });
     }
@@ -826,6 +854,78 @@ export function analyzeCharacterBuild(build: CharacterBuildModel): BuildAnalysis
     warnings.push("Equipped Boots have no Movement Speed modifier.");
   }
 
+  if (build.level >= 50) {
+    const weaponSlots = new Set(["Weapon 1", "Weapon 1 Swap", "Weapon 1 Set 3"]);
+    for (const item of build.equipment) {
+      if (
+        weaponSlots.has(item.slot) &&
+        (item.rarity === "RARE" || item.rarity === "UNIQUE") &&
+        item.quality === 0 &&
+        !item.corrupted
+      ) {
+        const label = item.name ? `${item.name} (${item.baseType})` : item.baseType;
+        warnings.push(
+          `Weapon "${label}" (${item.slot}) has 0% Quality (use Blacksmith's Whetstones for multiplicative local damage).`,
+        );
+      }
+    }
+  }
+
+  if (build.reportedStats) {
+    const rs = build.reportedStats;
+    for (const [attrLabel, valKey, reqKey] of [
+      ["Str", "Str", "ReqStr"],
+      ["Dex", "Dex", "ReqDex"],
+      ["Int", "Int", "ReqInt"],
+    ] as const) {
+      const val = rs[valKey];
+      const req = rs[reqKey];
+      if (val !== undefined && req !== undefined && req > 0) {
+        if (val < req) {
+          warnings.push(`Below ${attrLabel} requirement: ${val}/${req}.`);
+        } else if (val - req <= 10) {
+          warnings.push(`Tight ${attrLabel} margin: ${val}/${req} (+${val - req} spare).`);
+        }
+      }
+    }
+  }
+
+  const reBrutality = /^brutality\b/i;
+  const reElemForBrutality =
+    /^(lightning|cold|fire)\s+(attunement|infusion)|^neural overload|^electrocute|^conduction/i;
+  const reElemFocus = /^elemental focus\b/i;
+  const reAilmentForElemFocus =
+    /^electrocute|^neural overload|^conduction|^ignite|^freeze|^shock/i;
+
+  for (const sg of build.skillGroups) {
+    if (sg.enabled === false) continue;
+    const enabledGems = sg.gems.filter((g) => g.enabled);
+    if (enabledGems.length < 2) continue;
+    const leadName = enabledGems[0]?.name ?? "Skill";
+    const hasBrutality = enabledGems.some((g) => reBrutality.test(g.name));
+    if (hasBrutality) {
+      const conflicting = enabledGems
+        .filter((g) => reElemForBrutality.test(g.name))
+        .map((g) => g.name);
+      if (conflicting.length > 0) {
+        warnings.push(
+          `Gem anti-synergy in "${leadName}": Brutality cuts elemental damage by 50%, weakening ${conflicting.join(", ")}.`,
+        );
+      }
+    }
+    const hasElemFocus = enabledGems.some((g) => reElemFocus.test(g.name));
+    if (hasElemFocus) {
+      const conflicting = enabledGems
+        .filter((g) => reAilmentForElemFocus.test(g.name))
+        .map((g) => g.name);
+      if (conflicting.length > 0) {
+        warnings.push(
+          `Gem anti-synergy in "${leadName}": Elemental Focus prevents inflicting Elemental Ailments, breaking ${conflicting.join(", ")}.`,
+        );
+      }
+    }
+  }
+
   const notes: string[] = [
     "Gear totals sum explicit/implicit/enchant/rune/crafted/fractured modifiers on equipped items only. Passive tree bonuses and campaign resistance penalties apply separately in-game.",
   ];
@@ -866,10 +966,20 @@ export function formatBuildAnalysisMarkdown(
 
   if (build.reportedStats) {
     const rs = build.reportedStats;
+    const fmtRes = (val: number, overcap?: number): string =>
+      overcap !== undefined && overcap > 0 ? `${val}(+${overcap})` : String(val);
+
     const parts: string[] = [];
     if (rs.Life !== undefined) parts.push(`Life ${rs.Life}`);
     if (rs.EnergyShield !== undefined) parts.push(`ES ${rs.EnergyShield}`);
     if (rs.Mana !== undefined) parts.push(`Mana ${rs.Mana}`);
+    if (rs.Spirit !== undefined) {
+      parts.push(
+        rs.SpiritUnreserved !== undefined
+          ? `Spirit ${rs.SpiritUnreserved}/${rs.Spirit} free`
+          : `Spirit ${rs.Spirit}`,
+      );
+    }
     if (
       rs.FireResist !== undefined &&
       rs.ColdResist !== undefined &&
@@ -877,11 +987,33 @@ export function formatBuildAnalysisMarkdown(
       rs.ChaosResist !== undefined
     ) {
       parts.push(
-        `Res ${rs.FireResist}/${rs.ColdResist}/${rs.LightningResist}/${rs.ChaosResist}`,
+        `Res ${fmtRes(rs.FireResist, rs.FireResistOverCap)}/${fmtRes(rs.ColdResist, rs.ColdResistOverCap)}/${fmtRes(rs.LightningResist, rs.LightningResistOverCap)}/${fmtRes(rs.ChaosResist, rs.ChaosResistOverCap)}`,
       );
     }
     if (parts.length > 0) {
       lines.push(`- Embedded Snapshot Stats: ${parts.join(" | ")}`);
+    }
+
+    const combatParts: string[] = [];
+    const dps = rs.TotalDPS ?? rs.CombinedDPS;
+    if (dps !== undefined) combatParts.push(`DPS ${Math.round(dps)}`);
+    if (rs.AverageDamage !== undefined) combatParts.push(`Avg ${Math.round(rs.AverageDamage)}`);
+    if (rs.Speed !== undefined) combatParts.push(`Speed ${rs.Speed}/s`);
+    if (rs.HitChance !== undefined) combatParts.push(`Hit ${rs.HitChance}%`);
+    if (rs.ManaCost !== undefined || rs.ManaRegenRecovery !== undefined) {
+      const costText =
+        rs.ManaPerSecondCost !== undefined
+          ? `${rs.ManaCost ?? "?"} (${rs.ManaPerSecondCost}/s)`
+          : String(rs.ManaCost ?? "?");
+      combatParts.push(`Mana Cost ${costText} vs Regen ${rs.ManaRegenRecovery ?? "?"}/s`);
+    }
+    const attrParts: string[] = [];
+    if (rs.Str !== undefined) attrParts.push(`Str ${rs.Str}${rs.ReqStr !== undefined ? `/${rs.ReqStr}` : ""}`);
+    if (rs.Dex !== undefined) attrParts.push(`Dex ${rs.Dex}${rs.ReqDex !== undefined ? `/${rs.ReqDex}` : ""}`);
+    if (rs.Int !== undefined) attrParts.push(`Int ${rs.Int}${rs.ReqInt !== undefined ? `/${rs.ReqInt}` : ""}`);
+    if (attrParts.length > 0) combatParts.push(attrParts.join(" "));
+    if (combatParts.length > 0) {
+      lines.push(`- Snapshot Combat & Reqs: ${combatParts.join(" | ")}`);
     }
   }
 
@@ -903,11 +1035,16 @@ export function formatBuildAnalysisMarkdown(
   if (build.skillGroups.length > 0) {
     lines.push("", "#### Skills");
     for (const sg of build.skillGroups) {
-      const slotText = sg.slot ? `[${sg.slot}] ` : "";
+      let prefix = "";
+      if (sg.slot) {
+        prefix = `[${sg.slot}] `;
+      } else if (sg.weaponSets && sg.weaponSets.length > 0 && sg.weaponSets.length < 3) {
+        prefix = `[Set ${sg.weaponSets.join("/")}] `;
+      }
       const gemText = sg.gems
         .map((g) => `${g.name} (Lv ${g.level}${g.quality > 0 ? ` Q${g.quality}%` : ""}${g.enabled ? "" : ", off"})`)
         .join(" + ");
-      lines.push(`- ${slotText}${gemText}`);
+      lines.push(`- ${prefix}${gemText}`);
     }
   }
 
